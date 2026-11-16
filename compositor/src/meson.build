@@ -81,6 +81,7 @@ bz_main_lib = static_library(
         dependency('xkbcommon'),
         dependency('wayland-server'),
         dependency('libdisplay-info'),
+        dependency('xcursor'),
         bz_utils_dep,
     ])
 bz_main_dep = declare_dependency(link_with: bz_main_lib, include_directories: compositor_inc)

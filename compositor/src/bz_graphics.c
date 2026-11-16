@@ -14,6 +14,7 @@
 #include <EGL/eglext.h>
 #include <libdisplay-info/edid.h>
 #include <libdisplay-info/info.h>
+#include <X11/Xcursor/Xcursor.h>
 
 #include "breezy/bz_list.h"
 #include "breezy/bz_logger.h"
@@ -58,7 +59,7 @@ static int bz_gles_init(struct bz_breezy *breezy);
 static int bz_gles_load_egl_extensions(void);
 static int bz_gles_load_gles_extensions(void);
 static void bz_gles_create_unit_quad(struct bz_breezy *breezy);
-static void bz_gles_init_client_cursor(struct bz_breezy *breezy);
+static void bz_gles_init_compositor_cursor(struct bz_breezy *breezy);
 // Helpers
 static int bz_gles_assert_extension(const char *extensionList, const char *extensionName);
 static char *bz_get_egl_error_text(EGLint error);
@@ -66,9 +67,8 @@ static void bz_gles_print_egl_error(char *function_name, EGLint error);
 static void bz_gles_render_and_commit(void *data);
 static void bz_gles_render_background(struct bz_breezy *breezy);
 static void bz_gles_render_applications(struct bz_breezy *breezy);
-static void bz_gles_render_section(GLuint client_program, struct bz_section *section);
-static void bz_gles_render_surface(GLuint client_program, struct bz_surface *surface);
-static void bz_gles_draw_surface(GLuint client_program, struct bz_surface *surface);
+static void bz_gles_render_surface(GLuint client_program, struct bz_surface *surface, uint32_t corner_radius);
+static void bz_gles_draw_surface(GLuint client_program, struct bz_surface *surface, uint32_t corner_radius);
 static void bz_gles_render_cursor(struct bz_breezy *breezy);
 static void bz_gles_build_uv_projection(bz_mat3 result, bool flip, double radians, struct bz_rect_dbl *viewport, struct bz_size *buff_size, int32_t buff_scale);
 // Shaders
@@ -739,7 +739,7 @@ static int bz_gles_init(struct bz_breezy *breezy)
 	// Define some GLES configs
 	glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
 	bz_gles_create_unit_quad(breezy);
-	bz_gles_init_client_cursor(breezy);
+	bz_gles_init_compositor_cursor(breezy);
 
 	// Create our "client shader program" for drawing connected clients
 	GLuint program = bz_gles_create_client_shader_program();
@@ -807,21 +807,31 @@ static void bz_gles_create_unit_quad(struct bz_breezy *breezy)
 	glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
 }
 
-static void bz_gles_init_client_cursor(struct bz_breezy *breezy)
+static void bz_gles_init_compositor_cursor(struct bz_breezy *breezy)
 {
 	struct bz_renderable *cursor = &breezy->gl.cursor;
 	cursor->compositor_bounds.x = breezy->drm.current_output->compositor_bounds.w/2;
 	cursor->compositor_bounds.y = breezy->drm.current_output->compositor_bounds.h/2;
-	cursor->render_bounds.w = 24;
-	cursor->render_bounds.h = 24;
-	struct bz_position *offset = &breezy->gl.cursor_offset;
-	offset->x = 12;
-	offset->y = 12;
+	uint32_t *pixels;
 
-	uint32_t pixels[cursor->render_bounds.w * cursor->render_bounds.h];
-	for (int32_t row = 0; row < cursor->render_bounds.h; row++) {
-		for (int32_t col = 0; col < cursor->render_bounds.w; col++) {
-			pixels[row * cursor->render_bounds.w + col] = col < row ? 0xffff0000 : 0x00000000;
+	XcursorImage *img = XcursorLibraryLoadImage("left_ptr", "Adwaita", 24);
+	if (img) {
+		cursor->render_bounds.w = img->width;
+		cursor->render_bounds.h = img->height;
+		breezy->gl.cursor_offset.x = img->xhot;
+		breezy->gl.cursor_offset.y = img->yhot;
+		pixels = img->pixels;
+	} else {
+		cursor->render_bounds.w = 24;
+		cursor->render_bounds.h = 24;
+		breezy->gl.cursor_offset.x = 12;
+		breezy->gl.cursor_offset.y = 12;
+
+		pixels = calloc(cursor->render_bounds.w * cursor->render_bounds.h, sizeof(*pixels));
+		for (int32_t row = 0; row < cursor->render_bounds.h; row++) {
+			for (int32_t col = 0; col < cursor->render_bounds.w; col++) {
+				pixels[row * cursor->render_bounds.w + col] = col < row ? 0xffff0000 : 0x00000000;
+			}
 		}
 	}
 
@@ -834,7 +844,7 @@ static void bz_gles_init_client_cursor(struct bz_breezy *breezy)
 	glTexImage2D(
 		GL_TEXTURE_2D,
 		0,
-		GL_BGRA_EXT,
+		GL_BGRA_EXT, // TODO: RGBA?
 		cursor->render_bounds.w,
 		cursor->render_bounds.h,
 		0,
@@ -842,6 +852,12 @@ static void bz_gles_init_client_cursor(struct bz_breezy *breezy)
 		GL_UNSIGNED_BYTE,
 		pixels
 	);
+
+	if (img) {
+		XcursorImageDestroy(img);
+	} else {
+		free(pixels);
+	}
 }
 
 /**
@@ -909,11 +925,11 @@ static void bz_gles_render_and_commit(void *data) {
 
 	// -- Render time! --
 	glViewport(0, 0, breezy->drm.current_output->output_bounds.w, breezy->drm.current_output->output_bounds.h);
-	glClear(GL_COLOR_BUFFER_BIT);            // First, clear the screen
+	glClear(GL_COLOR_BUFFER_BIT);
 	glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 
-	glEnable(GL_BLEND); // TODO-dl??: Do this per-surface, and disable blend for fully opaque surfaces
-	// glDisable(GL_BLEND);
+	glEnable(GL_BLEND);
+	// glDisable(GL_BLEND); // TODO-dl??: Disable blend for full-screen windows. (actually, skip composition for those.)
 
 	bz_gles_render_background(breezy);
 
@@ -986,6 +1002,14 @@ static void bz_gles_render_background(struct bz_breezy *breezy)
 		GLint alphaLocation = glGetUniformLocation(client_program, "u_alpha");
 		glUniform1f(alphaLocation, 1.0f);
 
+		// Set our render size
+		GLint sizeLocation = glGetUniformLocation(client_program, "u_size");
+		glUniform2f(sizeLocation, out_bounds->w, out_bounds->h);
+
+		// Set our corner radius
+		GLint radiusLocation = glGetUniformLocation(client_program, "u_radius");
+		glUniform1f(radiusLocation, 0.0f);
+
 		// Render!
 		glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 	}
@@ -1011,29 +1035,35 @@ static void bz_gles_render_applications(struct bz_breezy *breezy)
 	bz_list_foreach(main_surface, breezy->window_mgmt.current_space->activable_surfaces) {
 		if (main_surface->role == BZ_SURF_ROLE_XDG_TOPLEVEL) {
 			bz_recompute_physical_position(main_surface); // TODO-dl13: Cache to optimize..? and/or put after commit?
-			bz_gles_render_surface(client_program, main_surface);
+			bz_gles_render_surface(client_program, main_surface, breezy->user_config.tile_gap);
 		}
 	}
 }
 
-static void bz_gles_render_surface(GLuint client_program, struct bz_surface *surface)
+static void bz_gles_render_surface(GLuint client_program, struct bz_surface *surface, uint32_t corner_radius)
 {
 	// First, render each item in the surface stack.
 	struct bz_surface *stack_item; bz_list_foreach(stack_item, surface->active_state->surface_stack) {
 		if (stack_item == surface) {
-			bz_gles_draw_surface(client_program, stack_item);
+			// Full-screen and non-toplevel windows get no radius
+			uint32_t radius =
+					surface->role != BZ_SURF_ROLE_XDG_TOPLEVEL ||
+					surface->section == nullptr ||
+					surface->section->parent == nullptr
+				? 0 : corner_radius;
+			bz_gles_draw_surface(client_program, stack_item, radius);
 		} else {
-			bz_gles_render_surface(client_program, stack_item);
+			bz_gles_render_surface(client_program, stack_item, corner_radius);
 		}
 	}
 
 	// Next, render each popup.
 	struct bz_xdg_popup *popup; bz_list_foreach(popup, surface->popups) {
-		bz_gles_render_surface(client_program, popup->wlsurface);
+		bz_gles_render_surface(client_program, popup->wlsurface, corner_radius);
 	}
 }
 
-static void bz_gles_draw_surface(GLuint client_program, struct bz_surface *surface)
+static void bz_gles_draw_surface(GLuint client_program, struct bz_surface *surface, uint32_t corner_radius)
 {
 	struct bz_renderable renderable = surface->renderable;
 	if (renderable.texture != 0 && surface->active_state->buffer != nullptr) {
@@ -1069,6 +1099,14 @@ static void bz_gles_draw_surface(GLuint client_program, struct bz_surface *surfa
 		// Set our alpha
 		GLint alphaLocation = glGetUniformLocation(client_program, "u_alpha");
 		glUniform1f(alphaLocation, surface->appears_focused ? 1.0f : 0.8f);
+
+		// Set our render size
+		GLint sizeLocation = glGetUniformLocation(client_program, "u_size");
+		glUniform2f(sizeLocation, bounds->w, bounds->h);
+
+		// Set our corner radius
+		GLint radiusLocation = glGetUniformLocation(client_program, "u_radius");
+		glUniform1f(radiusLocation, corner_radius);
 
 		// Render!
 		glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
@@ -1136,6 +1174,14 @@ static void bz_gles_render_cursor(struct bz_breezy *breezy)
 		// Set our alpha to "fully opaque"
 		GLint alphaLocation = glGetUniformLocation(client_program, "u_alpha");
 		glUniform1f(alphaLocation, 1.0f);
+
+		// Set our render size
+		GLint sizeLocation = glGetUniformLocation(client_program, "u_size");
+		glUniform2f(sizeLocation, bounds->w, bounds->h);
+
+		// Set our corner radius
+		GLint radiusLocation = glGetUniformLocation(client_program, "u_radius");
+		glUniform1f(radiusLocation, 0.0f);
 
 		// Render!
 		glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
