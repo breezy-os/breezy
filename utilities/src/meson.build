@@ -2,6 +2,7 @@
 bz_utils_lib = static_library(
     'breezy-utils',
     sources: [
+        'bz_animation.c',
         'bz_logger.c',
         'bz_list.c',
         'bz_math.c',

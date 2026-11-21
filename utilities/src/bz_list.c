@@ -435,9 +435,10 @@ int bz_list_remove(struct bz_list *list, void *data, void (*free_data)(void *))
 }
 
 /**
- * Removes items from the provided list that don't pass the "item_matches" function. Each item, as
- * well as "match_data", are provided to the matching function. If a value is given for "free_data",
- * then it will be called with the data for each removed item.
+ * Removes items from the provided list that don't pass the "item_matches" function, while keeping
+ * the items that do pass. Each item, as well as "match_data", are provided to the matching
+ * function. If a value is given for "free_data", then it will be called with the data for each
+ * removed item.
  *
  * Returns an integer representing the number of removed items, or a negative value if there were
  * errors.

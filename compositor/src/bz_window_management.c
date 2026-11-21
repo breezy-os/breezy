@@ -8,6 +8,7 @@
 #include <xdg-shell-server-protocol.h>
 #include <xkbcommon/xkbcommon.h>
 
+#include "breezy/bz_animation.h"
 #include "breezy/bz_wayland.h"
 #include "breezy/bz_list.h"
 #include "breezy/bz_logger.h"
@@ -94,6 +95,7 @@ int bz_mgmt_normalize_workspaces(struct bz_breezy *breezy)
 		bz_list_clear(workspaces, bz_free_workspace);
 		bz_list_append(workspaces, sole_ws);
 		breezy->window_mgmt.current_space = sole_ws;
+		breezy->window_mgmt.transitioning_space = nullptr;
 		return 0;
 	}
 
@@ -118,6 +120,9 @@ int bz_mgmt_normalize_workspaces(struct bz_breezy *breezy)
 		//   focused space after the while-loop.
 		if (breezy->window_mgmt.current_space == final) {
 			focus_last = true;
+		}
+		if (breezy->window_mgmt.transitioning_space == final) {
+			breezy->window_mgmt.transitioning_space = nullptr;
 		}
 		bz_free_workspace(final);
 		final = bz_list_pop(workspaces);
@@ -157,12 +162,18 @@ struct bz_workspace *bz_mgmt_create_workspace(struct bz_breezy *breezy)
 		bz_error(BZ_LOG_WINDOW_MGMT, "Failed to allocate space for activable surfaces.");
 		return nullptr;
 	}
+	struct bz_list *active_animations = bz_list_create();
+	if (active_animations == nullptr) {
+		bz_error(BZ_LOG_WINDOW_MGMT, "Failed to allocate space for active animations.");
+		return nullptr;
+	}
 
 	// Data Assignment
 	root->bounds = breezy->drm.current_output->compositor_bounds;
 	root->type = BZ_SECTION_UNINITIALIZED;
 	space->root = root;
 	space->activable_surfaces = activable_surfaces;
+	space->active_animations = active_animations;
 
 	return space;
 }
@@ -175,6 +186,9 @@ static void bz_free_workspace(void *workspace)
 	}
 	if (space->activable_surfaces != nullptr) {
 		bz_list_free(space->activable_surfaces, nullptr);
+	}
+	if (space->active_animations != nullptr) {
+		bz_list_free(space->active_animations, nullptr);
 	}
 	free(space);
 }
@@ -197,11 +211,119 @@ static void bz_mgmt_free_section_recursively(struct bz_section *section)
 
 
 // =================================================================================================
+//  Animation
+// -------------------------------------------------------------------------------------------------
+
+void bz_mgmt_add_animation(
+	struct bz_surface *surface,
+	struct bz_animation *animation
+) {
+	bz_list_append(surface->transformations, animation);
+	if (surface->role == BZ_SURF_ROLE_XDG_TOPLEVEL) {
+		bz_list_append(surface->xdgtoplevel->workspace->active_animations, animation);
+	}
+}
+
+void bz_mgmt_remove_completed_animations(struct bz_surface *surface)
+{
+	if (
+		surface->role == BZ_SURF_ROLE_XDG_TOPLEVEL &&
+		surface->xdgtoplevel != nullptr &&
+		surface->xdgtoplevel->workspace != nullptr
+	) {
+		struct bz_animation *anim; bz_list_foreach(anim, surface->transformations) {
+			if (!bz_is_animation_still_active(anim, nullptr)) {
+				bz_list_remove(surface->xdgtoplevel->workspace->active_animations, anim, nullptr);
+			}
+		}
+	}
+	bz_list_filter(surface->transformations, nullptr, bz_is_animation_still_active, free);
+}
+
+void bz_mgmt_remove_animation_by_id(struct bz_surface *surface, int32_t id)
+{
+	if (
+		surface->role == BZ_SURF_ROLE_XDG_TOPLEVEL &&
+		surface->xdgtoplevel != nullptr &&
+		surface->xdgtoplevel->workspace != nullptr
+	) {
+		struct bz_animation *anim; bz_list_foreach(anim, surface->transformations) {
+			if (anim->id == id) {
+				bz_list_remove(surface->xdgtoplevel->workspace->active_animations, anim, nullptr);
+			}
+		}
+	}
+	bz_list_filter(surface->transformations, &id, bz_animation_id_differs, free);
+}
+
+void bz_mgmt_zoom_workspace(
+	struct bz_workspace *workspace,
+	int32_t animation_id,
+	float start_scale,
+	float end_scale,
+	uint64_t duration_ms,
+	uint64_t delay_ms,
+	float (*tween_fn)(float)
+) {
+	struct bz_rect screen_bounds = workspace->root->bounds;
+	struct bz_position relative_to = {
+		.x = screen_bounds.x + screen_bounds.w/2,
+		.y = screen_bounds.y + screen_bounds.h/2,
+	};
+
+	struct bz_surface *surface; bz_list_foreach(surface, workspace->activable_surfaces) {
+		struct bz_animation *scale_in = bz_create_animation(
+			(struct bz_animation_values){
+				.type = BZ_SCALE,
+				.start_val.scale = { .multiplier = start_scale, .relative_to = relative_to },
+				.end_val.scale   = { .multiplier = end_scale,   .relative_to = relative_to },
+			},
+			tween_fn,
+			duration_ms / BZ_ANIM_SPEED
+		);
+		bz_animation_set_id(scale_in, animation_id);
+		bz_animation_set_delay(scale_in, delay_ms / BZ_ANIM_SPEED);
+		bz_mgmt_add_animation(surface, scale_in);
+	}
+}
+
+void bz_mgmt_fade_workspace(
+	struct bz_workspace *workspace,
+	int32_t animation_id,
+	float start_opacity,
+	float end_opacity,
+	uint64_t duration_ms,
+	uint64_t delay_ms,
+	float (*tween_fn)(float)
+) {
+	struct bz_surface *surface; bz_list_foreach(surface, workspace->activable_surfaces) {
+		struct bz_animation *fade_in = bz_create_animation(
+			(struct bz_animation_values){
+				.type = BZ_OPACITY,
+				.start_val = { .opacity = start_opacity },
+				.end_val   = { .opacity = end_opacity },
+			},
+			tween_fn,
+			duration_ms / BZ_ANIM_SPEED
+		);
+		bz_animation_set_id(fade_in, animation_id);
+		bz_animation_set_delay(fade_in, delay_ms / BZ_ANIM_SPEED);
+		bz_mgmt_add_animation(surface, fade_in);
+	}
+}
+
+
+// =================================================================================================
 //  Window Lifecycle
 // -------------------------------------------------------------------------------------------------
 
 void bz_mgmt_place_window(struct bz_breezy *breezy, struct bz_surface *surface)
 {
+	if (surface->role != BZ_SURF_ROLE_XDG_TOPLEVEL) {
+		bz_error(BZ_LOG_WINDOW_MGMT, "Attempted to place a non-toplevel window.");
+		return;
+	}
+
 	struct bz_user_config *config = &breezy->user_config;
 	struct bz_window_mgmt *mgmt = &breezy->window_mgmt;
 	// TODO-dl13: Take into consideration min/max size
@@ -221,6 +343,9 @@ void bz_mgmt_place_window(struct bz_breezy *breezy, struct bz_surface *surface)
 	// 		rec_size.h = bz_min(rec_size.h, bzsurf->active_state->max_size->h);
 	// 	}
 	// }
+
+	struct bz_xdg_toplevel *toplevel = surface->xdgtoplevel;
+	toplevel->workspace = mgmt->current_space;
 
 	// If it's the first tile, return the full bounds
 	if (mgmt->current_space->root->type == BZ_SECTION_UNINITIALIZED) {
@@ -248,8 +373,10 @@ void bz_mgmt_place_window(struct bz_breezy *breezy, struct bz_surface *surface)
 	}
 }
 
-void bz_mgmt_open_window(struct bz_window_mgmt *mgmt, struct bz_surface *surface)
+void bz_mgmt_open_window(struct bz_breezy *breezy, struct bz_surface *surface)
 {
+	struct bz_window_mgmt *mgmt = &breezy->window_mgmt;
+
 	// Make sure it wasn't already mapped / is being displayed.
 	struct bz_workspace *space; bz_list_foreach(space, mgmt->workspaces) {
 		if (bz_list_contains(space->activable_surfaces, surface)) {
@@ -270,6 +397,34 @@ void bz_mgmt_open_window(struct bz_window_mgmt *mgmt, struct bz_surface *surface
 		cursor->compositor_bounds.x = surface->renderable.compositor_bounds.x + surface->renderable.compositor_bounds.w/2;
 		cursor->compositor_bounds.y = surface->renderable.compositor_bounds.y + surface->renderable.compositor_bounds.h/2;
 		bz_mgmt_update_pointer_position(mgmt, cursor);
+
+		// Add some transformations to bring the surface in.
+		// >> Opacity
+		struct bz_animation *fade_in = bz_create_animation(
+			(struct bz_animation_values){
+				.type = BZ_OPACITY,
+				.start_val = { .opacity = 0.0f },
+				.end_val   = { .opacity = 1.0f },
+			},
+			bz_linear_tween,
+			100 / BZ_ANIM_SPEED
+		);
+		bz_mgmt_add_animation(surface, fade_in);
+		// >> Scale
+		struct bz_position sect_center = {
+			.x = surface->section->bounds.x + surface->section->bounds.w/2,
+			.y = surface->section->bounds.y + surface->section->bounds.h/2,
+		};
+		struct bz_animation *scale_in = bz_create_animation(
+			(struct bz_animation_values){
+				.type = BZ_SCALE,
+				.start_val.scale = { .multiplier = 0.8f, .relative_to = sect_center },
+				.end_val.scale   = { .multiplier = 1.0f, .relative_to = sect_center },
+			},
+			bz_ease_out_back_tween,
+			200 / BZ_ANIM_SPEED
+		);
+		bz_mgmt_add_animation(surface, scale_in);
 
 	} else if (surface->role == BZ_SURF_ROLE_XDG_POPUP) {
 		// Add it as the focused surface, clearing the previously focused surface
@@ -945,6 +1100,7 @@ void bz_mgmt_drag_divider(
 		after->bounds.x += distance;
 		after->bounds.w -= distance;
 	}
+	// TODO-dl14: ...performance? Don't want to spam-create animations here.
 	bz_mgmt_redistribute_section(config, before, before->bounds);
 	bz_mgmt_redistribute_section(config, after, after->bounds);
 }
@@ -959,6 +1115,20 @@ void bz_mgmt_redistribute_section(
 	struct bz_rect bounds
 ) {
 	if (section->type == BZ_SECTION_WINDOW) {
+		// Run an animation if the size has changed
+		bool is_section_placed = !(section->bounds.x == -1 && section->bounds.y == -1);
+		if (is_section_placed && !bz_rects_are_equal(&section->bounds, &bounds)) {
+			struct bz_animation *slide = bz_create_animation(
+				(struct bz_animation_values){
+					.type = BZ_BOUNDS,
+					.start_val = { .bounds = section->bounds },
+					.end_val   = { .bounds = bounds },
+				},
+				bz_ease_out_cubic_tween,
+				200 / BZ_ANIM_SPEED
+			);
+			bz_mgmt_add_animation(section->window, slide);
+		}
 		section->bounds = bounds;
 		bz_xdg_surface_configure_toplevel(section->window);
 		return;
@@ -1144,7 +1314,7 @@ struct bz_section *bz_mgmt_create_window_after_section(
 	// Determine the new bounds of the surface. The "0" values will get populated during the "redistribute" step.
 	uint32_t num_items = (target_section->type == BZ_SECTION_SPLIT) ? target_section->split->sections->length : 1;
 	struct bz_rect bounds = {
-		.x = 0, .y = 0,
+		.x = -1, .y = -1, // Indicates it's not yet set. Gets fixed on next redistribute.
 		// It doesn't matter which direction the split is in. The incorrect bound will be hard reset when redistributed.
 		.w = target_section->bounds.w / num_items,
 		.h = target_section->bounds.h / num_items
@@ -1276,6 +1446,9 @@ void bz_mgmt_move_section_across_workspaces(
 		return;
 	}
 
+	struct bz_rect original_bounds = source_section->bounds;
+	struct bz_rect new_bounds = after_section->bounds;
+
 	// Remove it from the source workspace
 	struct bz_surface *source_surface = source_section->window;
 	if (source_section->parent == nullptr) {
@@ -1291,12 +1464,41 @@ void bz_mgmt_move_section_across_workspaces(
 	if (after_section->type == BZ_SECTION_UNINITIALIZED) {
 		after_section->type = BZ_SECTION_WINDOW;
 		after_section->window = source_surface;
+		after_section->bounds = original_bounds;
 		source_surface->section = after_section;
-		bz_mgmt_redistribute_section(config, after_section, after_section->bounds);
+		bz_mgmt_redistribute_section(config, after_section, new_bounds);
 	} else {
-		struct bz_section *new_section = bz_mgmt_create_new_window_section(after_section->bounds, source_surface);
+		// TODO-dl14: Shrink the after_section by half to avoid cascading shrinkage..?
+		struct bz_section *new_section = bz_mgmt_create_new_window_section(original_bounds, source_surface);
 		struct bz_section *parent_section = after_section->parent == nullptr ? after_section : after_section->parent->section;
 		bz_mgmt_add_section_to_section(config, parent_section, new_section, after_section);
+	}
+
+	// As of writing, the surface *must* be a toplevel, but programming this defensively.
+	if (source_surface->role == BZ_SURF_ROLE_XDG_TOPLEVEL) {
+		struct bz_animation *anim; bz_list_foreach(anim, source_surface->transformations) {
+			bz_list_remove(source_surface->xdgtoplevel->workspace->active_animations, anim, nullptr);
+			bz_list_append(target_ws->active_animations, anim);
+		}
+
+		// TODO-dl14: Also move animations on this toplevel's subsurfaces/popups?
+		//   In order to do this, we'll need to first ADD those animations to the workspace's list.
+
+		// struct bz_animation *anim;
+		// struct bz_surface *inner; bz_list_foreach(inner, source_surface->active_state->surface_stack) {
+		// 	bz_list_foreach(anim, inner->transformations) {
+		// 		bz_list_remove(source_surface->xdgtoplevel->workspace->active_animations, anim, nullptr);
+		// 		bz_list_append(target_ws->active_animations, anim);
+		// 	}
+		// }
+		// struct bz_xdg_popup *popup; bz_list_foreach(popup, source_surface->popups) {
+		// 	struct bz_surface *pu_inner; bz_list_foreach(pu_inner, popup->wlsurface->active_state->surface_stack) {
+		// 		bz_mgmt_remove_animation_by_id(pu_inner, BZ_ANIM_MOVE_WINDOW_WS);
+		// 	}
+		// }
+		source_surface->xdgtoplevel->workspace = target_ws;
+	} else {
+		bz_warn(BZ_LOG_WINDOW_MGMT, "Expected a toplevel, but surface was a %d.", source_surface->role);
 	}
 
 	// Move the source surface and its "activable surfaces" to the new workspace's activable list.

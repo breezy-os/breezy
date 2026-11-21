@@ -124,7 +124,8 @@ struct bz_surface {
 	struct bz_wp_viewport *viewport; // Nullable
 	struct bz_wp_fractional_scale *fractional_scale; // Nullable
 	bool appears_focused;
-	struct bz_section *section; // Location in the tiled layout
+	struct bz_section *section; // Location in the tiled layout; toplevels only right now.
+	struct bz_list *transformations; // List of "struct bz_animation *"
 
 	struct bz_list *popups; // List of "struct bz_xdg_popup *"
 };
@@ -141,7 +142,7 @@ struct bz_content_update {
 };
 
 void bz_surface_dtor(struct wl_resource *data);
-void bz_recompute_physical_position(struct bz_surface *surface);
+void bz_recompute_physical_position(struct bz_surface *surface, uint64_t timestamp);
 struct bz_surface *bz_get_root_surface(struct bz_surface *surface);
 
 

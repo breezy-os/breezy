@@ -13,7 +13,7 @@ enum bz_direction { BZ_UP, BZ_DOWN, BZ_LEFT, BZ_RIGHT };
 
 struct bz_position { int32_t x; int32_t y; };
 struct bz_size { int32_t w; int32_t h; };
-struct bz_rect { int32_t x; int32_t y; uint32_t w; uint32_t h; };
+struct bz_rect { int32_t x; int32_t y; int32_t w; int32_t h; };
 struct bz_rect_dbl { double x; double y; double w; double h; };
 
 bool bz_sizes_are_equal(struct bz_size *s1, struct bz_size *s2);
@@ -56,6 +56,9 @@ int32_t bz_rand_int(int min, int max);
 int32_t bz_min(int32_t v1, int32_t v2);
 int32_t bz_max(int32_t v1, int32_t v2);
 int32_t bz_clamp(int32_t value, int32_t min, int32_t max);
+float bz_min_f(float v1, float v2); // TODO-dl14: Test
+float bz_max_f(float v1, float v2); // TODO-dl14: Test
+float bz_clamp_f(float value, float min, float max); // TODO-dl14: Test
 
 bool bz_dbl_is_int(double val);
 

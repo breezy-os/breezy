@@ -36,9 +36,11 @@ struct bz_renderable {
 	/** The size of the raw, provided wl_buffer (when applicable). */
 	struct bz_size *buffer_size;
 	/** The bounds for the purposes of compositor placement, ignoring things like client decorations. */
-	struct bz_rect compositor_bounds; // Pointers only use x/y for this.
+	struct bz_rect compositor_bounds;
 	/** The bounds for the purposes of rendering, computed from compositor_bounds + shifts. */
 	struct bz_rect render_bounds;
+
+	float opacity; // 0 = transparent, 1 = opaque
 
 	GLuint texture;
 };
@@ -101,9 +103,8 @@ struct bz_window_mgmt {
 
 	struct bz_list *workspaces; // List of "struct bz_workspace *".
 	struct bz_workspace *current_space;
-	/* TODO-dl14
-	 * The "specialty" workspace has its own, unrelated reference.
-	 */
+	struct bz_workspace *transitioning_space; // Non-null when another space has active animations
+	bool transition_on_top;
 };
 
 struct bz_workspace {
@@ -115,6 +116,8 @@ struct bz_workspace {
 	 * returning focus to the previously-focused window on request or when the current one closes.
 	 */
 	struct bz_list *activable_surfaces; // Each item is of type "struct bz_surface *"
+
+	struct bz_list *active_animations;
 };
 
 struct bz_user_config {

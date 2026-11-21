@@ -36,6 +36,7 @@ void bz_error(uint8_t category, char *file, int line, const char *message_fmt, .
 #define BZ_LOG_WL_XDG_DECORATION 13, __FILE__, __LINE__
 #define BZ_LOG_WL_WP_VIEWPORTER 14, __FILE__, __LINE__
 #define BZ_LOG_WL_WP_FRACTIONAL_SCALE 15, __FILE__, __LINE__
+#define BZ_LOG_ANIMATION 16, __FILE__, __LINE__
 
 
 // #################################################################################################

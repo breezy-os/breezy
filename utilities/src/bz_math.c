@@ -203,15 +203,18 @@ int32_t bz_rand_int(int min, int max)
 	return (rand() % (max - min + 1)) + min;
 }
 
-int32_t bz_min(int32_t v1, int32_t v2)
-{
-	return v1 < v2 ? v1 : v2;
-}
-int32_t bz_max(int32_t v1, int32_t v2)
-{
-	return v1 > v2 ? v1 : v2;
-}
+int32_t bz_min(int32_t v1, int32_t v2) { return v1 < v2 ? v1 : v2; }
+int32_t bz_max(int32_t v1, int32_t v2) { return v1 > v2 ? v1 : v2; }
 int32_t bz_clamp(int32_t value, int32_t min, int32_t max)
+{
+	if (value < min) return min;
+	if (value > max) return max;
+	return value;
+}
+
+float bz_min_f(float v1, float v2) { return v1 < v2 ? v1 : v2; }
+float bz_max_f(float v1, float v2) { return v1 > v2 ? v1 : v2; }
+float bz_clamp_f(float value, float min, float max)
 {
 	if (value < min) return min;
 	if (value > max) return max;

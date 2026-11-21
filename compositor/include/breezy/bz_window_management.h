@@ -4,6 +4,7 @@
 
 #include <xkbcommon/xkbcommon.h>
 
+#include "breezy/bz_animation.h"
 #include "breezy/bz_wl_display.h"
 #include "breezy/bz_breezy.h"
 
@@ -17,10 +18,24 @@ int bz_mgmt_normalize_workspaces(struct bz_breezy *breezy);
 struct bz_workspace *bz_mgmt_create_workspace(struct bz_breezy *breezy);
 
 
+// -- Animation --
+
+// Animation IDs
+constexpr int32_t BZ_ANIM_SWITCH_WS = 1;
+constexpr int32_t BZ_ANIM_REORDER_WS = 2;
+constexpr int32_t BZ_ANIM_MOVE_WINDOW_WS = 3;
+
+void bz_mgmt_add_animation(struct bz_surface *surface, struct bz_animation *animation);
+void bz_mgmt_remove_completed_animations(struct bz_surface *surface);
+void bz_mgmt_remove_animation_by_id(struct bz_surface *surface, int32_t id);
+void bz_mgmt_zoom_workspace(struct bz_workspace *workspace, int32_t animation_id, float start_scale, float end_scale, uint64_t duration_ms, uint64_t delay_ms, float (*tween_fn)(float));
+void bz_mgmt_fade_workspace(struct bz_workspace *workspace, int32_t animation_id, float start_opacity, float end_opacity, uint64_t duration_ms, uint64_t delay_ms, float (*tween_fn)(float));
+
+
 // -- Window Lifecycle --
 
 void bz_mgmt_place_window(struct bz_breezy *breezy, struct bz_surface *surface);
-void bz_mgmt_open_window(struct bz_window_mgmt *mgmt, struct bz_surface *surface);
+void bz_mgmt_open_window(struct bz_breezy *breezy, struct bz_surface *surface);
 int bz_mgmt_close_active_window(struct bz_window_mgmt *mgmt);
 void bz_mgmt_untrack_surface_on_destroy(struct bz_surface *surface_data);
 void bz_mgmt_update_window_focus(struct bz_breezy *breezy);

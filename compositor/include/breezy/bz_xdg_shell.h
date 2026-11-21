@@ -84,6 +84,8 @@ struct bz_xdg_toplevel {
 	struct bz_xdg_surface *xdgsurface;
 	struct bz_surface *wlsurface;
 
+	struct bz_workspace *workspace;
+
 	char *title;
 	char *app_id;
 	struct bz_xdg_toplevel_decoration *decoration;

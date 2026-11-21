@@ -13,6 +13,7 @@
 #include "breezy/bz_wl_display.h"
 #include "breezy/bz_xdg_shell.h"
 
+#include "breezy/bz_animation.h"
 #include "breezy/bz_window_management.h"
 #include "breezy/bz_xdg_decoration.h"
 
@@ -926,6 +927,11 @@ void bz_xdg_toplevel_dtor(struct wl_resource *data)
 
 	if (toplevel_data->wlsurface != nullptr) {
 		toplevel_data->wlsurface->xdgtoplevel = nullptr;
+
+		// Remove the surface's animations from this toplevel's workspace
+		struct bz_animation *anim; bz_list_foreach(anim, toplevel_data->wlsurface->transformations) {
+			bz_list_remove(toplevel_data->workspace->active_animations, anim, nullptr);
+		}
 	}
 
 	free(toplevel_data);

@@ -13,6 +13,7 @@
 #include <wayland-server.h>
 #include <xkbcommon/xkbcommon.h>
 
+#include "breezy/bz_animation.h"
 #include "breezy/bz_breezy.h"
 #include "breezy/bz_graphics.h"
 #include "breezy/bz_list.h"
@@ -589,9 +590,59 @@ static void bz_input_switch_workspace(struct bz_breezy *breezy, enum bz_in_out d
 	}
 
 	// Update the current workspace to the new one.
+	breezy->window_mgmt.transitioning_space = breezy->window_mgmt.current_space;
+	breezy->window_mgmt.transition_on_top = direction == BZ_IN;
 	breezy->window_mgmt.current_space = target;
 	bz_mgmt_update_window_focus(breezy);
 	bz_graphics_schedule_render(breezy);
+
+	// Animation out
+	struct bz_workspace *out_space = breezy->window_mgmt.transitioning_space;
+	struct bz_workspace *in_space = breezy->window_mgmt.current_space;
+	if (direction == BZ_IN) {
+		bz_mgmt_zoom_workspace(out_space, BZ_ANIM_SWITCH_WS, 1.0f, 1.4f, 200, 0, bz_ease_out_cubic_tween);
+		bz_mgmt_fade_workspace(out_space, BZ_ANIM_SWITCH_WS, 1.0f, 0.0f, 200, 0, bz_linear_tween);
+		bz_mgmt_zoom_workspace(in_space,  BZ_ANIM_SWITCH_WS, 0.6f, 1.0f, 200, 0, bz_ease_out_cubic_tween);
+		bz_mgmt_fade_workspace(in_space,  BZ_ANIM_SWITCH_WS, 0.0f, 1.0f, 200, 0, bz_linear_tween);
+	} else {
+		bz_mgmt_zoom_workspace(out_space, BZ_ANIM_SWITCH_WS, 1.0f, 0.6f, 200, 0, bz_ease_out_cubic_tween);
+		bz_mgmt_fade_workspace(out_space, BZ_ANIM_SWITCH_WS, 1.0f, 0.0f, 200, 0, bz_linear_tween);
+		bz_mgmt_zoom_workspace(in_space,  BZ_ANIM_SWITCH_WS, 1.4f, 1.0f, 200, 0, bz_ease_out_cubic_tween);
+		bz_mgmt_fade_workspace(in_space,  BZ_ANIM_SWITCH_WS, 0.0f, 1.0f, 200, 0, bz_linear_tween);
+	}
+}
+
+static void bz_input_reorder_workspace_animation(
+	struct bz_workspace *out_space,
+	struct bz_workspace *in_space,
+	enum bz_in_out direction,
+	int32_t anim_id
+) {
+	// -- Time Sync Start --------------------------------------------------------------------------
+	bz_animation_synchronize_start(0);
+
+	// Transition out
+	if (out_space != nullptr) {
+		bz_mgmt_fade_workspace(out_space, anim_id, 0.0f, 1.0f, 150,   0, bz_linear_tween);
+		bz_mgmt_fade_workspace(out_space, anim_id, 1.0f, 0.0f, 150, 150, bz_linear_tween);
+		if (direction == BZ_IN) {
+			bz_mgmt_zoom_workspace(out_space, anim_id, 0.9f, 1.2f, 300, 0, bz_linear_tween);
+		} else {
+			bz_mgmt_zoom_workspace(out_space, anim_id, 1.1f, 0.8f, 300, 0, bz_linear_tween);
+		}
+	}
+
+	// Transition in
+	if (direction == BZ_IN) {
+		bz_mgmt_zoom_workspace(in_space, anim_id, 1.0f, 0.9f, 100,   0, bz_ease_in_sine_tween);
+		bz_mgmt_zoom_workspace(in_space, anim_id, 0.9f, 1.0f, 200, 100, bz_ease_inout_back_tween);
+	} else {
+		bz_mgmt_zoom_workspace(in_space, anim_id, 1.0f, 1.1f, 100,   0, bz_ease_in_sine_tween);
+		bz_mgmt_zoom_workspace(in_space, anim_id, 1.1f, 1.0f, 200, 100, bz_ease_inout_back_tween);
+	}
+
+	bz_animation_synchronize_end();
+	// -- Time Sync End ----------------------------------------------------------------------------
 }
 
 static void bz_input_reorder_workspace(struct bz_breezy *breezy, enum bz_in_out direction)
@@ -603,12 +654,21 @@ static void bz_input_reorder_workspace(struct bz_breezy *breezy, enum bz_in_out 
 
 	// Swap the order of these two items
 	struct bz_window_mgmt *mgmt = &breezy->window_mgmt;
+	breezy->window_mgmt.transitioning_space = target;
+	breezy->window_mgmt.transition_on_top = direction == BZ_IN;
 	int status = bz_list_swap_items(mgmt->workspaces, mgmt->current_space, target);
 	if (status != 0) {
 		bz_error(BZ_LOG_INPUT, "Failed to swap workspaces.");
 		return;
 	}
+
 	bz_mgmt_normalize_workspaces(breezy);
+	bz_graphics_schedule_render(breezy);
+
+	// Transition the workspaces
+	struct bz_workspace *out_space = breezy->window_mgmt.transitioning_space;
+	struct bz_workspace *in_space = breezy->window_mgmt.current_space;
+	bz_input_reorder_workspace_animation(out_space, in_space, direction, BZ_ANIM_REORDER_WS);
 }
 
 static void bz_input_move_window_to_workspace(struct bz_breezy *breezy, enum bz_in_out direction)
@@ -646,9 +706,26 @@ static void bz_input_move_window_to_workspace(struct bz_breezy *breezy, enum bz_
 	bz_mgmt_move_section_across_workspaces(&breezy->user_config, source, source_section, target, target_section);
 
 	// Update our workspaces
+	breezy->window_mgmt.transitioning_space = breezy->window_mgmt.current_space;
+	breezy->window_mgmt.transition_on_top = direction == BZ_IN;
 	breezy->window_mgmt.current_space = target;
 	bz_mgmt_normalize_workspaces(breezy);
 	bz_graphics_schedule_render(breezy);
+
+	// Transition the workspaces
+	struct bz_workspace *out_space = breezy->window_mgmt.transitioning_space;
+	struct bz_workspace *in_space = breezy->window_mgmt.current_space;
+	bz_input_reorder_workspace_animation(out_space, in_space, direction, BZ_ANIM_MOVE_WINDOW_WS);
+
+	// Remove the transition from the active/source window, including its subsurfaces and popups.
+	struct bz_surface *inner; bz_list_foreach(inner, source_surface->active_state->surface_stack) {
+		bz_mgmt_remove_animation_by_id(inner, BZ_ANIM_MOVE_WINDOW_WS);
+	}
+	struct bz_xdg_popup *popup; bz_list_foreach(popup, source_surface->popups) {
+		struct bz_surface *pu_inner; bz_list_foreach(pu_inner, popup->wlsurface->active_state->surface_stack) {
+			bz_mgmt_remove_animation_by_id(pu_inner, BZ_ANIM_MOVE_WINDOW_WS);
+		}
+	}
 }
 
 /**

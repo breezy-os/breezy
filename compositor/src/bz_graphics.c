@@ -16,6 +16,7 @@
 #include <libdisplay-info/info.h>
 #include <X11/Xcursor/Xcursor.h>
 
+#include "breezy/bz_animation.h"
 #include "breezy/bz_list.h"
 #include "breezy/bz_logger.h"
 #include "breezy/bz_math.h"
@@ -67,6 +68,7 @@ static void bz_gles_print_egl_error(char *function_name, EGLint error);
 static void bz_gles_render_and_commit(void *data);
 static void bz_gles_render_background(struct bz_breezy *breezy);
 static void bz_gles_render_applications(struct bz_breezy *breezy);
+static void bz_gles_render_workspace(struct bz_breezy *breezy, struct bz_workspace *workspace, GLuint client_program);
 static void bz_gles_render_surface(GLuint client_program, struct bz_surface *surface, uint32_t corner_radius);
 static void bz_gles_draw_surface(GLuint client_program, struct bz_surface *surface, uint32_t corner_radius);
 static void bz_gles_render_cursor(struct bz_breezy *breezy);
@@ -816,21 +818,21 @@ static void bz_gles_init_compositor_cursor(struct bz_breezy *breezy)
 
 	XcursorImage *img = XcursorLibraryLoadImage("left_ptr", "Adwaita", 24);
 	if (img) {
-		cursor->render_bounds.w = img->width;
-		cursor->render_bounds.h = img->height;
+		cursor->compositor_bounds.w = img->width;
+		cursor->compositor_bounds.h = img->height;
 		breezy->gl.cursor_offset.x = img->xhot;
 		breezy->gl.cursor_offset.y = img->yhot;
 		pixels = img->pixels;
 	} else {
-		cursor->render_bounds.w = 24;
-		cursor->render_bounds.h = 24;
+		cursor->compositor_bounds.w = 24;
+		cursor->compositor_bounds.h = 24;
 		breezy->gl.cursor_offset.x = 12;
 		breezy->gl.cursor_offset.y = 12;
 
-		pixels = calloc(cursor->render_bounds.w * cursor->render_bounds.h, sizeof(*pixels));
-		for (int32_t row = 0; row < cursor->render_bounds.h; row++) {
-			for (int32_t col = 0; col < cursor->render_bounds.w; col++) {
-				pixels[row * cursor->render_bounds.w + col] = col < row ? 0xffff0000 : 0x00000000;
+		pixels = calloc(cursor->compositor_bounds.w * cursor->compositor_bounds.h, sizeof(*pixels));
+		for (int32_t row = 0; row < cursor->compositor_bounds.h; row++) {
+			for (int32_t col = 0; col < cursor->compositor_bounds.w; col++) {
+				pixels[row * cursor->compositor_bounds.w + col] = col < row ? 0xffff0000 : 0x00000000;
 			}
 		}
 	}
@@ -844,9 +846,9 @@ static void bz_gles_init_compositor_cursor(struct bz_breezy *breezy)
 	glTexImage2D(
 		GL_TEXTURE_2D,
 		0,
-		GL_BGRA_EXT, // TODO: RGBA?
-		cursor->render_bounds.w,
-		cursor->render_bounds.h,
+		GL_BGRA_EXT,
+		cursor->compositor_bounds.w,
+		cursor->compositor_bounds.h,
 		0,
 		GL_BGRA_EXT,
 		GL_UNSIGNED_BYTE,
@@ -931,13 +933,21 @@ static void bz_gles_render_and_commit(void *data) {
 	glEnable(GL_BLEND);
 	// glDisable(GL_BLEND); // TODO-dl??: Disable blend for full-screen windows. (actually, skip composition for those.)
 
-	bz_gles_render_background(breezy);
-
-	if (breezy->gl.vbo != 0) {
-		bz_gles_render_applications(breezy); // Then render the applications.
-		bz_gles_render_cursor(breezy);       // Lastly, put the cursor on the top.
+	// Schedule a new render if we have active animations. Comes before animation processing so the
+	//   screen doesn't get stuck displaying the final frame of the previous animation(s).
+	if (breezy->window_mgmt.current_space->active_animations->length > 0 ||
+	(
+		breezy->window_mgmt.transitioning_space != nullptr &&
+		breezy->window_mgmt.transitioning_space->active_animations->length > 0
+	)) {
+		bz_graphics_schedule_render(breezy);
 	}
 
+	if (breezy->gl.vbo != 0) {
+		bz_gles_render_background(breezy);   // First, render the desktop background,
+		bz_gles_render_applications(breezy); // ...then the applications,
+		bz_gles_render_cursor(breezy);       // ...and lastly put the cursor on the top.
+	}
 
 	// Buffer switcheroo
 	eglSwapBuffers(breezy->gl.display, breezy->gl.surface);
@@ -1031,10 +1041,30 @@ static void bz_gles_render_applications(struct bz_breezy *breezy)
 	glEnableVertexAttribArray(1);
 
 	// ...then render each activable surface
-	struct bz_surface *main_surface;
-	bz_list_foreach(main_surface, breezy->window_mgmt.current_space->activable_surfaces) {
+	if (breezy->window_mgmt.transition_on_top) {
+		bz_gles_render_workspace(breezy, breezy->window_mgmt.current_space, client_program);
+	}
+	if (
+		breezy->window_mgmt.transitioning_space != nullptr &&
+		breezy->window_mgmt.transitioning_space->active_animations->length > 0
+	) {
+		bz_gles_render_workspace(breezy, breezy->window_mgmt.transitioning_space, client_program);
+	}
+	if (!breezy->window_mgmt.transition_on_top) {
+		bz_gles_render_workspace(breezy, breezy->window_mgmt.current_space, client_program);
+	}
+}
+
+static void bz_gles_render_workspace(
+	struct bz_breezy *breezy,
+	struct bz_workspace *workspace,
+	GLuint client_program
+) {
+	uint64_t current_time = bz_get_current_time_ms(); // Synchronizes the animations
+
+	struct bz_surface *main_surface; bz_list_foreach(main_surface, workspace->activable_surfaces) {
 		if (main_surface->role == BZ_SURF_ROLE_XDG_TOPLEVEL) {
-			bz_recompute_physical_position(main_surface); // TODO-dl13: Cache to optimize..? and/or put after commit?
+			bz_recompute_physical_position(main_surface, current_time); // TODO-dl13: Cache to optimize..? and/or put after commit?
 			bz_gles_render_surface(client_program, main_surface, breezy->user_config.tile_gap);
 		}
 	}
@@ -1098,7 +1128,9 @@ static void bz_gles_draw_surface(GLuint client_program, struct bz_surface *surfa
 
 		// Set our alpha
 		GLint alphaLocation = glGetUniformLocation(client_program, "u_alpha");
-		glUniform1f(alphaLocation, surface->appears_focused ? 1.0f : 0.8f);
+		float opacity = renderable.opacity;
+		if (!surface->appears_focused) { opacity *= 0.8f; }
+		glUniform1f(alphaLocation, opacity);
 
 		// Set our render size
 		GLint sizeLocation = glGetUniformLocation(client_program, "u_size");
@@ -1123,6 +1155,8 @@ static void bz_gles_render_cursor(struct bz_breezy *breezy)
 		cursor = &breezy->gl.cursor;
 		cursor->render_bounds.x = cursor->compositor_bounds.x - breezy->gl.cursor_offset.x;
 		cursor->render_bounds.y = cursor->compositor_bounds.y - breezy->gl.cursor_offset.x;
+		cursor->render_bounds.w = cursor->compositor_bounds.w;
+		cursor->render_bounds.h = cursor->compositor_bounds.h;
 	} else {
 		struct wl_resource *focused_surf = breezy->window_mgmt.pointer_focus->resource;
 		struct wl_client *client = wl_resource_get_client(focused_surf);
@@ -1131,6 +1165,8 @@ static void bz_gles_render_cursor(struct bz_breezy *breezy)
 			cursor = &client_data->cursor_surface->renderable;
 			cursor->render_bounds.x = cursor->compositor_bounds.x - client_data->cursor_surface->cursor->hotspot.x;
 			cursor->render_bounds.y = cursor->compositor_bounds.y - client_data->cursor_surface->cursor->hotspot.y;
+			cursor->render_bounds.w = cursor->compositor_bounds.w;
+			cursor->render_bounds.h = cursor->compositor_bounds.h;
 			viewport = client_data->cursor_surface->active_state->vp_source;
 			buff_size = client_data->cursor_surface->renderable.buffer_size;
 			buff_scale = client_data->cursor_surface->active_state->scale;

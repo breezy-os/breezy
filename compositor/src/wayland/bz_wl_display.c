@@ -10,6 +10,7 @@
 #include <xdg-shell-server-protocol.h>
 #include <viewporter-server-protocol.h>
 
+#include "breezy/bz_animation.h"
 #include "breezy/bz_graphics.h"
 #include "breezy/bz_list.h"
 #include "breezy/bz_logger.h"
@@ -71,7 +72,7 @@ static void bz_surface_set_buffer_scale(struct wl_client *client, struct wl_reso
 static void bz_surface_damage_buffer(struct wl_client *client, struct wl_resource *resource, int32_t x, int32_t y, int32_t width, int32_t height);
 static void bz_surface_offset(struct wl_client *client, struct wl_resource *resource, int32_t x, int32_t y);
 // Helpers
-void bz_recompute_physical_position(struct bz_surface *surface);
+void bz_recompute_physical_position(struct bz_surface *surface, uint64_t timestamp);
 struct bz_surface *bz_get_root_surface(struct bz_surface *surface);
 static void bz_write_surface_texture(struct bz_surface *surface_data, bool full_redraw);
 static void bz_apply_buffer_damage(uint32_t *shm_data, int32_t buff_w, int32_t buff_h, struct bz_list *damage);
@@ -149,6 +150,11 @@ static void bz_compositor_create_surface(
 		wl_client_post_no_memory(client);
 		goto content_updates_alloc_failed;
 	}
+	struct bz_list *transformations = bz_list_create();
+	if (transformations == nullptr) {
+		wl_client_post_no_memory(client);
+		goto transformations_alloc_failed;
+	}
 	struct bz_list *popups = bz_list_create();
 	if (popups == nullptr) {
 		wl_client_post_no_memory(client);
@@ -181,6 +187,8 @@ static void bz_compositor_create_surface(
 	surface->content_updates = content_updates;
 	surface->renderable.compositor_bounds.x = 0;
 	surface->renderable.compositor_bounds.y = 0;
+	surface->renderable.opacity = 1.0f;
+	surface->transformations = transformations;
 	surface->popups = popups;
 
 	// Starts with only itself in its stack of surfaces.
@@ -194,6 +202,8 @@ static void bz_compositor_create_surface(
 	resource_failed:
 		bz_list_free(popups, nullptr);
 	popups_alloc_failed:
+		bz_list_free(transformations, nullptr);
+	transformations_alloc_failed:
 		bz_list_free(content_updates, nullptr);
 	content_updates_alloc_failed:
 		bz_free_surface_state(active);
@@ -606,9 +616,14 @@ bool bz_region_contain_point(struct bz_rect *bounds, struct bz_list *mutations, 
 void bz_surface_dtor(struct wl_resource *data)
 {
 	struct bz_surface *bzsurf = wl_resource_get_user_data(data);
+	struct wl_client *client = wl_resource_get_client(data);
+	struct bz_client *bzclient = wl_client_get_user_data(client);
 
 	// Remove it from our window management functionality
 	bz_mgmt_untrack_surface_on_destroy(bzsurf);
+
+	// Clear any of its animations
+	bz_list_free(bzsurf->transformations, free);
 
 	// If this is destroying a child, remove it from its parent.
 	bz_sever_child_from_parent(bzsurf); // No-op if not a child.
@@ -646,6 +661,13 @@ void bz_surface_dtor(struct wl_resource *data)
 		bzsurf->xdgtoplevel->wlsurface = nullptr;
 	} else if (bzsurf->role == BZ_SURF_ROLE_XDG_POPUP && bzsurf->xdgpopup != nullptr) {
 		bzsurf->xdgpopup->wlsurface = nullptr;
+	}
+
+	// If it's a toplevel surface, remove its animations from its workspace.
+	if (bzsurf->role == BZ_SURF_ROLE_XDG_TOPLEVEL && bzsurf->xdgtoplevel != nullptr) {
+		struct bz_animation *anim; bz_list_foreach(anim, bzsurf->xdgtoplevel->wlsurface->transformations) {
+			bz_list_remove(bzsurf->xdgtoplevel->workspace->active_animations, anim, nullptr);
+		}
 	}
 
 	// If it's a cursor surface, free the role data
@@ -686,9 +708,7 @@ void bz_surface_dtor(struct wl_resource *data)
 	free(bzsurf);
 
 	// Not sure I really like this here... keep an eye out for a better place to unrender clients.
-	struct wl_client *client = wl_resource_get_client(data);
-	struct bz_client *client_data = wl_client_get_user_data(client);
-	bz_graphics_schedule_render(client_data->breezy);
+	bz_graphics_schedule_render(bzclient->breezy);
 }
 
 const struct wl_surface_interface bz_surface_implementation = {
@@ -1142,11 +1162,18 @@ static void bz_surface_offset(
 
 // ---  Helpers  -----------------------------------------------------------------------------------
 
-void bz_recompute_physical_position(struct bz_surface *surface)
+void bz_recompute_physical_position(struct bz_surface *surface, uint64_t timestamp)
 {
 	// Start with the logical/compositor bounds
 	surface->renderable.render_bounds.x = surface->renderable.compositor_bounds.x;
 	surface->renderable.render_bounds.y = surface->renderable.compositor_bounds.y;
+	if (surface->role == BZ_SURF_ROLE_XDG_TOPLEVEL && surface->section != nullptr) {
+		surface->renderable.render_bounds.w = surface->section->bounds.w;
+		surface->renderable.render_bounds.h = surface->section->bounds.h;
+	} else {
+		surface->renderable.render_bounds.w = surface->renderable.compositor_bounds.w;
+		surface->renderable.render_bounds.h = surface->renderable.compositor_bounds.h;
+	}
 
 	// Shift by the window geometry (when set)
 	if (surface->active_state->window_geometry) {
@@ -1157,6 +1184,35 @@ void bz_recompute_physical_position(struct bz_surface *surface)
 	// Shift by the accumulated offset.
 	surface->renderable.render_bounds.x += surface->active_state->offset.x;
 	surface->renderable.render_bounds.y += surface->active_state->offset.y;
+
+	// Transformations
+	surface->renderable.opacity = 1.0f;
+	struct bz_animation *xform; bz_list_foreach(xform, surface->transformations) {
+		struct bz_animation_result result = bz_get_animation_frame(xform, timestamp);
+		switch (result.type) {
+		case BZ_BOUNDS:
+			surface->renderable.render_bounds.x -= result.delta_bounds.x;
+			surface->renderable.render_bounds.y -= result.delta_bounds.y;
+			surface->renderable.render_bounds.w -= result.delta_bounds.w;
+			surface->renderable.render_bounds.h -= result.delta_bounds.h;
+			break;
+		case BZ_SCALE:
+			struct bz_rect base = surface->renderable.render_bounds;
+			surface->renderable.render_bounds.w *= result.scale.multiplier;
+			surface->renderable.render_bounds.h *= result.scale.multiplier;
+			float x_percent = (result.scale.relative_to.x - base.x) * 1.0f / base.w;
+			float y_percent = (result.scale.relative_to.y - base.y) * 1.0f / base.h;
+			surface->renderable.render_bounds.x -= (surface->renderable.render_bounds.w - base.w) * x_percent;
+			surface->renderable.render_bounds.y -= (surface->renderable.render_bounds.h - base.h) * y_percent;
+			break;
+		case BZ_OPACITY:
+			surface->renderable.opacity *= result.opacity;
+			break;
+		case BZ_NOOP:
+			break;
+		}
+	}
+	bz_mgmt_remove_completed_animations(surface);
 
 	if (surface->role == BZ_SURF_ROLE_WL_SUBSURFACE && surface->subsurface) {
 		// Shift by the parent location
@@ -1178,13 +1234,13 @@ void bz_recompute_physical_position(struct bz_surface *surface)
 	// Update all child surfaces, recursively.
 	struct bz_surface *child; bz_list_foreach(child, surface->active_state->surface_stack) {
 		if (child == surface) continue;
-		bz_recompute_physical_position(child);
+		bz_recompute_physical_position(child, timestamp);
 	}
 
 	// Update all popups, recursively.
 	struct bz_xdg_popup *popup; bz_list_foreach(popup, surface->popups) {
 		if (popup->wlsurface == surface) continue;
-		bz_recompute_physical_position(popup->wlsurface);
+		bz_recompute_physical_position(popup->wlsurface, timestamp);
 	}
 }
 
@@ -1572,8 +1628,6 @@ static struct bz_list *bz_apply_content_update(struct bz_content_update *cu)
 			active_state->window_geometry = calloc(1, sizeof(*active_state->window_geometry));
 		}
 		*active_state->window_geometry = *cu->state->window_geometry;
-		surface->renderable.compositor_bounds.w = active_state->window_geometry->w;
-		surface->renderable.compositor_bounds.h = active_state->window_geometry->h;
 	}
 	if (cu->state->min_size != nullptr) {
 		if (active_state->min_size == nullptr) {
@@ -1607,20 +1661,20 @@ static struct bz_list *bz_apply_content_update(struct bz_content_update *cu)
 		// Update our displayed window size
 		if (active_state->vp_dest != nullptr) {
 			// If destination is set, it alone determines the surface size.
-			surface->renderable.render_bounds.w = active_state->vp_dest->w;
-			surface->renderable.render_bounds.h = active_state->vp_dest->h;
+			surface->renderable.compositor_bounds.w = active_state->vp_dest->w;
+			surface->renderable.compositor_bounds.h = active_state->vp_dest->h;
 		} else if (active_state->vp_source != nullptr) {
 			// If only set_source is set, the surface size is the source size, which must then be an integer.
-			surface->renderable.render_bounds.w = active_state->vp_source->w;
-			surface->renderable.render_bounds.h = active_state->vp_source->h;
+			surface->renderable.compositor_bounds.w = active_state->vp_source->w;
+			surface->renderable.compositor_bounds.h = active_state->vp_source->h;
 		} else {
 			// If neither is set, the surface size is the buffer size after transform and scale.
-			surface->renderable.render_bounds.w = surface->renderable.buffer_size->w / (surface->active_state->scale);
-			surface->renderable.render_bounds.h = surface->renderable.buffer_size->h / (surface->active_state->scale);
+			surface->renderable.compositor_bounds.w = surface->renderable.buffer_size->w / (surface->active_state->scale);
+			surface->renderable.compositor_bounds.h = surface->renderable.buffer_size->h / (surface->active_state->scale);
 			if (surface->active_state->transform & 1) { // "is an odd transform"
-				int32_t swap = surface->renderable.render_bounds.w;
-				surface->renderable.render_bounds.w = surface->renderable.render_bounds.h;
-				surface->renderable.render_bounds.h = swap;
+				int32_t swap = surface->renderable.compositor_bounds.w;
+				surface->renderable.compositor_bounds.w = surface->renderable.compositor_bounds.h;
+				surface->renderable.compositor_bounds.h = swap;
 			}
 		}
 
@@ -1632,7 +1686,7 @@ static struct bz_list *bz_apply_content_update(struct bz_content_update *cu)
 		if (surface->role == BZ_SURF_ROLE_XDG_TOPLEVEL || surface->role == BZ_SURF_ROLE_XDG_POPUP) {
 			struct wl_client *client = wl_resource_get_client(surface->resource);
 			struct bz_client *client_data = wl_client_get_user_data(client);
-			bz_mgmt_open_window(&client_data->breezy->window_mgmt, surface);
+			bz_mgmt_open_window(client_data->breezy, surface);
 		}
 	}
 
