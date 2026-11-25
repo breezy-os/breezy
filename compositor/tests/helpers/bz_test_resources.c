@@ -2,6 +2,7 @@
 #include <stdlib.h>
 
 #include "breezy/bz_wayland.h"
+#include "breezy/bz_window_management.h"
 #include "breezy/bz_wl_devices.h"
 #include "breezy/bz_wl_display.h"
 #include "breezy/bz_wp_viewporter.h"
@@ -17,6 +18,10 @@
 // -- bz_breezy --
 struct bz_breezy *bz_create_breezy_data(void);
 void bz_free_breezy_data(struct bz_breezy *data);
+
+// -- bz_active_output --
+struct bz_active_output *bz_create_active_output_data(struct bz_output *output);
+void bz_free_active_output_data(struct bz_active_output *data);
 
 // -- bz_workspace --
 struct bz_workspace *bz_create_workspace_data(void);
@@ -87,14 +92,14 @@ struct bz_breezy *bz_create_breezy_data(void)
 {
 	struct bz_breezy *data = calloc(1, sizeof(*data));
 
-	data->window_mgmt.workspaces = bz_list_create();
-	bz_list_append(data->window_mgmt.workspaces, bz_create_workspace_data());
-	data->window_mgmt.current_space = data->window_mgmt.workspaces->head->data;
 	data->wayland.clients = bz_list_create();
 
 	data->drm.current_output = calloc(1, sizeof(*data->drm.current_output));
 	data->drm.current_output->output_bounds.w = 1920;
 	data->drm.current_output->output_bounds.h = 1080;
+
+	data->window_mgmt.active_outputs = bz_list_create();
+	bz_list_append(data->window_mgmt.active_outputs, bz_create_active_output_data(data->drm.current_output));
 
 	return data;
 }
@@ -102,17 +107,47 @@ struct bz_breezy *bz_create_breezy_data(void)
 void bz_free_breezy_data(struct bz_breezy *data)
 {
 	if (data) {
-		if (data->window_mgmt.workspaces != nullptr) {
-			struct bz_workspace *space; bz_list_foreach(space, data->window_mgmt.workspaces) {
-				bz_free_workspace_data(space);
+		if (data->window_mgmt.active_outputs != nullptr) {
+			struct bz_active_output *output; bz_list_foreach(output, data->window_mgmt.active_outputs) {
+				bz_free_active_output_data(output);
 			}
-			bz_list_free(data->window_mgmt.workspaces, nullptr);
+			bz_list_free(data->window_mgmt.active_outputs, nullptr);
 		}
 		if (data->wayland.clients != nullptr) {
 			bz_list_free(data->wayland.clients, nullptr);
 		}
 		if (data->drm.current_output != nullptr) {
 			free(data->drm.current_output);
+		}
+		free(data);
+	}
+}
+
+
+// =================================================================================================
+//  bz_active_output
+// -------------------------------------------------------------------------------------------------
+
+struct bz_active_output *bz_create_active_output_data(struct bz_output *output)
+{
+	struct bz_active_output *data = calloc(1, sizeof(*data));
+
+	data->output = output;
+	data->workspaces = bz_list_create();
+	bz_list_append(data->workspaces, bz_create_workspace_data());
+	data->current_space = data->workspaces->head->data;
+
+	return data;
+}
+
+void bz_free_active_output_data(struct bz_active_output *data)
+{
+	if (data) {
+		if (data->workspaces != nullptr) {
+			struct bz_workspace *space; bz_list_foreach(space, data->workspaces) {
+				bz_free_workspace_data(space);
+			}
+			bz_list_free(data->workspaces, nullptr);
 		}
 		free(data);
 	}

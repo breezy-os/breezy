@@ -30,6 +30,7 @@ struct bz_cursor {
 // -- wl_keyboard --
 #define BZ_KEYBOARD_VERSION 9
 void bz_keyboard_dtor(struct wl_resource *data);
+void bz_keyboard_notify_enter(uint32_t enter_serial, uint32_t modifiers_serial, struct xkb_state *xkbstate, struct wl_resource *keyboard, struct wl_resource *surface);
 
 // -- wl_output --
 #define BZ_OUTPUT_VERSION 4

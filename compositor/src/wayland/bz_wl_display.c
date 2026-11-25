@@ -620,7 +620,7 @@ void bz_surface_dtor(struct wl_resource *data)
 	struct bz_client *bzclient = wl_client_get_user_data(client);
 
 	// Remove it from our window management functionality
-	bz_mgmt_untrack_surface_on_destroy(bzsurf);
+	bz_window_untrack_surface_on_destroy(bzsurf);
 
 	// Clear any of its animations
 	bz_list_free(bzsurf->transformations, free);
@@ -1068,7 +1068,7 @@ static void bz_surface_commit(struct wl_client *client, struct wl_resource *reso
 			return;
 		}
 		if (bzsurf->role == BZ_SURF_ROLE_XDG_TOPLEVEL) {
-			bz_mgmt_place_window(client_data->breezy, bzsurf);
+			bz_window_place_window(&client_data->breezy->window_mgmt, bzsurf);
 		}
 		bz_xdg_surface_initial_configure(bzsurf);
 	}
@@ -1212,7 +1212,7 @@ void bz_recompute_physical_position(struct bz_surface *surface, uint64_t timesta
 			break;
 		}
 	}
-	bz_mgmt_remove_completed_animations(surface);
+	bz_anim_remove_completed_animations(surface);
 
 	if (surface->role == BZ_SURF_ROLE_WL_SUBSURFACE && surface->subsurface) {
 		// Shift by the parent location
@@ -1686,7 +1686,7 @@ static struct bz_list *bz_apply_content_update(struct bz_content_update *cu)
 		if (surface->role == BZ_SURF_ROLE_XDG_TOPLEVEL || surface->role == BZ_SURF_ROLE_XDG_POPUP) {
 			struct wl_client *client = wl_resource_get_client(surface->resource);
 			struct bz_client *client_data = wl_client_get_user_data(client);
-			bz_mgmt_open_window(client_data->breezy, surface);
+			bz_window_display_window(client_data->breezy, surface);
 		}
 	}
 

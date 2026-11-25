@@ -57,12 +57,6 @@ static void bz_input_process_pointer_button_event(struct bz_breezy *breezy, stru
 static void bz_input_process_pointer_scroll_wheel_event(struct bz_breezy *breezy, struct libinput_event_pointer *pt_event);
 static bool bz_input_process_wheel_for_axis(struct libinput_event_pointer *pt_event, enum libinput_pointer_axis axis, struct bz_client *client_data);
 static void bz_input_process_kb_event(struct bz_breezy *breezy, struct libinput_event_keyboard *kb_event);
-static void bz_input_move_active_window(struct bz_breezy *breezy, enum bz_direction direction);
-static void bz_input_focus_relative_window(struct bz_breezy *breezy, enum bz_direction direction);
-static struct bz_workspace *bz_input_get_target_workspace(struct bz_breezy *breezy, enum bz_in_out direction, bool loop);
-static void bz_input_switch_workspace(struct bz_breezy *breezy, enum bz_in_out direction);
-static void bz_input_reorder_workspace(struct bz_breezy *breezy, enum bz_in_out direction);
-static void bz_input_move_window_to_workspace(struct bz_breezy *breezy, enum bz_in_out direction);
 static int bz_input_check_vt_change(bool ctrl_held, bool alt_held, uint32_t keysym);
 static void bz_input_spawn_child(const char *socket_name, const char *program_path);
 
@@ -176,6 +170,8 @@ static void bz_input_process_pointer_motion_event(
 	// Update the cursor on the screen
 	breezy->gl.cursor.compositor_bounds.x = bz_clamp(start_x + delta_x, 0, breezy->drm.current_output->compositor_bounds.w);
 	breezy->gl.cursor.compositor_bounds.y = bz_clamp(start_y + delta_y, 0, breezy->drm.current_output->compositor_bounds.h);
+	breezy->window_mgmt.last_cursor_loc.x = breezy->gl.cursor.compositor_bounds.x;
+	breezy->window_mgmt.last_cursor_loc.y = breezy->gl.cursor.compositor_bounds.y;
 	if (breezy->window_mgmt.pointer_focus != nullptr) {
 		struct wl_client *client = wl_resource_get_client(breezy->window_mgmt.pointer_focus->resource);
 		struct bz_client *client_data = wl_client_get_user_data(client);
@@ -188,7 +184,7 @@ static void bz_input_process_pointer_motion_event(
 
 	// Check if we're resizing.
 	if (breezy->window_mgmt.resize_divider != nullptr) {
-		bz_mgmt_drag_divider(
+		bz_tile_drag_divider(
 			&breezy->user_config,
 			breezy->window_mgmt.resize_divider->divider,
 			(breezy->window_mgmt.resize_divider->divider->direction == BZ_DIVIDER_HORIZONTAL) ? delta_y : delta_x
@@ -196,7 +192,21 @@ static void bz_input_process_pointer_motion_event(
 
 	} else {
 		// Check for surface enter/leave events
-		bz_mgmt_update_pointer_position(&breezy->window_mgmt, &breezy->gl.cursor);
+		struct bz_surface *surf = bz_window_get_surface_at_position(&breezy->window_mgmt, breezy->window_mgmt.last_cursor_loc);
+		if (surf != nullptr) {
+			if (surf != breezy->window_mgmt.pointer_focus) {
+				bz_focus_clear_pointer_focus(&breezy->window_mgmt);
+				bz_focus_set_pointer_focus(&breezy->window_mgmt, surf);
+			}
+			if (surf != breezy->window_mgmt.keyboard_focus) {
+				// TODO-dl??: ...popups can have kb focus, but I don't want to REMOVE their focus
+				//     until the mouse cursor has entered a totally different toplevel. ...I think.
+				bz_focus_clear_keyboard_focus(&breezy->window_mgmt);
+				bz_focus_set_keyboard_focus(&breezy->window_mgmt, surf);
+			}
+		} else {
+			bz_focus_clear_pointer_focus(&breezy->window_mgmt);
+		}
 
 		// Send motion events to all the focused surface's wl_pointers.
 		struct bz_surface *focused_surf = breezy->window_mgmt.pointer_focus;
@@ -245,16 +255,19 @@ static void bz_input_process_pointer_button_event(
 			}
 		}
 	} else {
+		// Since the pointer-focused surface is null, check if we're clicking on (or releasing) a divider
 		if (is_pressed && breezy->window_mgmt.resize_divider == nullptr) {
-			// Since the pointer-focused surface is null, check if we're clicking on a divider
-			struct bz_section *sect = bz_mgmt_get_leaf_at_coordinates(
-				breezy->window_mgmt.current_space->root,
+			// TODO: Support multiple outputs. In this case, use the one containing the cursor.
+			struct bz_active_output *output = breezy->window_mgmt.active_outputs->head->data;
+
+			struct bz_section *sect = bz_tile_get_leaf_at_coordinates(
+				output->current_space->root,
 				breezy->window_mgmt.last_cursor_loc);
 			if (sect != nullptr && sect->type == BZ_SECTION_DIVIDER) {
 				breezy->window_mgmt.resize_divider = sect;
 			}
-		} else if (breezy->window_mgmt.resize_divider != nullptr) {
-			bz_mgmt_free_section(breezy->window_mgmt.resize_divider, false);
+		} else if (!is_pressed && breezy->window_mgmt.resize_divider != nullptr) {
+			bz_tile_free_section(breezy->window_mgmt.resize_divider, false);
 			breezy->window_mgmt.resize_divider = nullptr;
 		}
 	}
@@ -356,55 +369,61 @@ static void bz_input_process_kb_event(
 			bz_input_spawn_child(breezy->wayland.socket_name, "foot");
 			return;
 		case XKB_KEY_q:
-			bz_mgmt_close_active_window(&breezy->window_mgmt);
+			bz_window_close(breezy->window_mgmt.keyboard_focus);
 			return;
 
 		// Move application and focus
 		case XKB_KEY_Up: case XKB_KEY_k: case XKB_KEY_K:
 			if (shift_held) {
-				bz_input_move_active_window(breezy, BZ_UP);
+				bz_tile_move_active_section(breezy, BZ_UP);
 			} else {
-				bz_input_focus_relative_window(breezy, BZ_UP);
+				bz_tile_focus_relative_section(breezy, BZ_UP);
 			}
+			bz_tile_center_cursor_on_active_section(breezy);
 			return;
 		case XKB_KEY_Down: case XKB_KEY_j: case XKB_KEY_J:
 			if (shift_held) {
-				bz_input_move_active_window(breezy, BZ_DOWN);
+				bz_tile_move_active_section(breezy, BZ_DOWN);
 			} else {
-				bz_input_focus_relative_window(breezy, BZ_DOWN);
+				bz_tile_focus_relative_section(breezy, BZ_DOWN);
 			}
+			bz_tile_center_cursor_on_active_section(breezy);
 			return;
 		case XKB_KEY_Left: case XKB_KEY_h: case XKB_KEY_H:
 			if (shift_held) {
-				bz_input_move_active_window(breezy, BZ_LEFT);
+				bz_tile_move_active_section(breezy, BZ_LEFT);
 			} else {
-				bz_input_focus_relative_window(breezy, BZ_LEFT);
+				bz_tile_focus_relative_section(breezy, BZ_LEFT);
 			}
+			bz_tile_center_cursor_on_active_section(breezy);
 			return;
 		case XKB_KEY_Right: case XKB_KEY_l: case XKB_KEY_L:
 			if (shift_held) {
-				bz_input_move_active_window(breezy, BZ_RIGHT);
+				bz_tile_move_active_section(breezy, BZ_RIGHT);
 			} else {
-				bz_input_focus_relative_window(breezy, BZ_RIGHT);
+				bz_tile_focus_relative_section(breezy, BZ_RIGHT);
 			}
+			bz_tile_center_cursor_on_active_section(breezy);
 			return;
 		case XKB_KEY_i: case XKB_KEY_I:
 			if (shift_held) {
-				bz_input_move_window_to_workspace(breezy, BZ_IN);
+				bz_ws_move_window_to_workspace(breezy, BZ_IN);
 			} else if (ctrl_held) {
-				bz_input_reorder_workspace(breezy, BZ_IN);
+				bz_ws_reorder_workspace(breezy, BZ_IN);
 			} else {
-				bz_input_switch_workspace(breezy, BZ_IN);
+				bz_ws_switch_workspace(breezy, BZ_IN);
 			}
+			bz_tile_center_cursor_on_active_section(breezy);
 			return;
 		case XKB_KEY_o: case XKB_KEY_O:
 			if (shift_held) {
-				bz_input_move_window_to_workspace(breezy, BZ_OUT);
+				bz_ws_move_window_to_workspace(breezy, BZ_OUT);
 			} else if (ctrl_held) {
-				bz_input_reorder_workspace(breezy, BZ_OUT);
+				bz_ws_reorder_workspace(breezy, BZ_OUT);
 			} else {
-				bz_input_switch_workspace(breezy, BZ_OUT);
+				bz_ws_switch_workspace(breezy, BZ_OUT);
 			}
+			bz_tile_center_cursor_on_active_section(breezy);
 			return;
 
 		default:
@@ -414,7 +433,7 @@ static void bz_input_process_kb_event(
 
 	// Any that weren't caught, send onwards to the active surface.
 	struct xkb_state *xkbstate = breezy->input.xkb_state;
-	struct bz_surface *active_surface = bz_mgmt_get_active_surface(&breezy->window_mgmt);
+	struct bz_surface *active_surface = breezy->window_mgmt.keyboard_focus;
 	if (active_surface != nullptr) {
 		struct wl_client *client = wl_resource_get_client(active_surface->resource);
 		struct bz_client *client_data = wl_client_get_user_data(client);
@@ -439,291 +458,6 @@ static void bz_input_process_kb_event(
 					);
 				}
 			}
-		}
-	}
-}
-
-static void bz_input_move_active_window(struct bz_breezy *breezy, enum bz_direction direction)
-{
-	// If there's just one (or zero) windows open, nothing to move.
-	if (breezy->window_mgmt.current_space->root->type != BZ_SECTION_SPLIT) {
-		return;
-	}
-
-	// Figure out the current toplevel
-	struct bz_surface *active_surface = bz_mgmt_get_active_surface(&breezy->window_mgmt);
-	struct bz_surface *active_toplevel = bz_get_root_surface(active_surface);
-	if (active_toplevel == nullptr || active_toplevel->section == nullptr) {
-		return;
-	}
-
-	// Figure out some relevant sections
-	struct bz_section *active_section = active_toplevel->section;
-	struct bz_split *parent_split = active_section->parent;
-	bool is_parallel =
-		((direction == BZ_UP   || direction == BZ_DOWN)  && active_section->parent->direction == BZ_SPLIT_DIR_COLUMN) ||
-		((direction == BZ_LEFT || direction == BZ_RIGHT) && active_section->parent->direction == BZ_SPLIT_DIR_ROW);
-	struct bz_section *sibling_moving_into = nullptr;
-	if (is_parallel) {
-		sibling_moving_into = (direction == BZ_UP || direction == BZ_LEFT)
-			? bz_list_get_item_before(parent_split->sections, active_section)
-			: bz_list_get_item_after(parent_split->sections, active_section);
-	}
-
-	// If moving into a SIBLING WINDOW, and there are only two windows, swap the two.
-	if (parent_split->sections->length == 2 && sibling_moving_into != nullptr && sibling_moving_into->type == BZ_SECTION_WINDOW) {
-		struct bz_section *first_item = bz_list_shift(active_section->parent->sections);
-		bz_list_append(active_section->parent->sections, first_item);
-		bz_mgmt_redistribute_section(&breezy->user_config, active_section->parent->section, active_section->parent->section->bounds);
-		return;
-	}
-
-	// If moving into a SIBLING WINDOW, and there are many windows, convert the target into a split and join that split.
-	if (parent_split->sections->length > 2 && sibling_moving_into != nullptr && sibling_moving_into->type == BZ_SECTION_WINDOW) {
-		bz_mgmt_move_section(&breezy->user_config, sibling_moving_into, active_section, sibling_moving_into);
-		return;
-	}
-
-	// If moving into a SIBLING SPLIT, join the split, leaving the parent.
-	if (sibling_moving_into != nullptr && sibling_moving_into->type == BZ_SECTION_SPLIT) {
-		struct bz_position ping_coord = bz_mgmt_get_coords_relative_to_active_window(breezy, direction);
-		struct bz_section *insert_after = bz_mgmt_get_prior_section_in_split(sibling_moving_into->split, ping_coord);
-		bz_mgmt_move_section(&breezy->user_config, sibling_moving_into, active_section, insert_after);
-		return;
-	}
-
-	// If moving perpendicular to the current split, join the grandparent split either before (when up/left)
-	//   or after (when down/right) the current parent.
-	if (!is_parallel) {
-		// Prep the grandparent. If the grandparent is null, then we must be at the root.
-		if (parent_split->section->parent == nullptr) {
-			if (bz_mgmt_convert_root_into_child_of_new_split(&breezy->window_mgmt) != 0) {
-				bz_error(BZ_LOG_INPUT, "Failed to convert root into child when moving window.");
-				return;
-			}
-		}
-		struct bz_section *grandparent = parent_split->section->parent->section;
-		struct bz_section *insert_after = parent_split->section;
-		if (direction == BZ_UP || direction == BZ_LEFT) {
-			insert_after = bz_list_get_item_before(grandparent->split->sections, parent_split->section);
-		}
-		bz_mgmt_move_section(&breezy->user_config, grandparent, active_section, insert_after);
-		return;
-	}
-
-	// If moving parallel and OUT OF to the current split, join the great-grandparent split either
-	//   before (when up/left) or after (when down/right) the current grandparent.
-	if (is_parallel && sibling_moving_into == nullptr) {
-		// If the grandparent doesn't exist, we don't move.
-		if (parent_split->section->parent == nullptr) {
-			return;
-		}
-		struct bz_section *grandparent = parent_split->section->parent->section;
-		// If the GREAT-grandparent doesn't exist, we create it.
-		if (grandparent->parent == nullptr) {
-			if (bz_mgmt_convert_root_into_child_of_new_split(&breezy->window_mgmt) != 0) {
-				bz_error(BZ_LOG_INPUT, "Failed to convert root into child when moving window.");
-				return;
-			}
-		}
-		struct bz_section *great_grandparent = grandparent->parent->section;
-		struct bz_section *insert_after = grandparent;
-		if (direction == BZ_UP || direction == BZ_LEFT) {
-			insert_after = bz_list_get_item_before(great_grandparent->split->sections, grandparent);
-		}
-		bz_mgmt_move_section(&breezy->user_config, great_grandparent, active_section, insert_after);
-		return;
-	}
-}
-
-static void bz_input_focus_relative_window(struct bz_breezy *breezy, enum bz_direction direction)
-{
-	struct bz_position ping_coord = bz_mgmt_get_coords_relative_to_active_window(breezy, direction);
-	struct bz_section *pinged_section = bz_mgmt_get_leaf_at_coordinates(
-		breezy->window_mgmt.current_space->root,
-		ping_coord
-	);
-	if (pinged_section != nullptr) {
-		pinged_section = bz_mgmt_get_nearest_window(pinged_section, ping_coord);
-		bz_mgmt_focus_window(breezy, pinged_section->window);
-	}
-}
-
-static struct bz_workspace *bz_input_get_target_workspace(struct bz_breezy *breezy, enum bz_in_out direction, bool loop)
-{
-	struct bz_workspace *target = nullptr;
-	struct bz_window_mgmt *mgmt = &breezy->window_mgmt;
-	if (direction == BZ_IN) {
-		if (mgmt->workspaces->head->data != mgmt->current_space) {
-			target = bz_list_get_item_before(mgmt->workspaces, mgmt->current_space);
-		} else if (loop) {
-			target = mgmt->workspaces->tail->data;
-		} else {
-			target = bz_mgmt_create_workspace(breezy);
-			bz_list_insert(mgmt->workspaces, target, nullptr);
-		}
-	} else if (direction == BZ_OUT) {
-		if (mgmt->workspaces->tail->data != mgmt->current_space) {
-			target = bz_list_get_item_after(mgmt->workspaces, mgmt->current_space);
-		} else if (loop) {
-			target = mgmt->workspaces->head->data;
-		} else {
-			target = bz_mgmt_create_workspace(breezy);
-			bz_list_append(mgmt->workspaces, target);
-		}
-	}
-
-	if (target == nullptr) {
-		// This should never come up.
-		bz_error(BZ_LOG_INPUT, "Failed to find workspace before/after the current one.");
-		return nullptr;
-	}
-
-	return target;
-}
-
-static void bz_input_switch_workspace(struct bz_breezy *breezy, enum bz_in_out direction)
-{
-	struct bz_workspace *target = bz_input_get_target_workspace(breezy, direction, true);
-	if (target == nullptr) {
-		return; // This should never come up.
-	}
-
-	// Update the current workspace to the new one.
-	breezy->window_mgmt.transitioning_space = breezy->window_mgmt.current_space;
-	breezy->window_mgmt.transition_on_top = direction == BZ_IN;
-	breezy->window_mgmt.current_space = target;
-	bz_mgmt_update_window_focus(breezy);
-	bz_graphics_schedule_render(breezy);
-
-	// Animation out
-	struct bz_workspace *out_space = breezy->window_mgmt.transitioning_space;
-	struct bz_workspace *in_space = breezy->window_mgmt.current_space;
-	if (direction == BZ_IN) {
-		bz_mgmt_zoom_workspace(out_space, BZ_ANIM_SWITCH_WS, 1.0f, 1.4f, 200, 0, bz_ease_out_cubic_tween);
-		bz_mgmt_fade_workspace(out_space, BZ_ANIM_SWITCH_WS, 1.0f, 0.0f, 200, 0, bz_linear_tween);
-		bz_mgmt_zoom_workspace(in_space,  BZ_ANIM_SWITCH_WS, 0.6f, 1.0f, 200, 0, bz_ease_out_cubic_tween);
-		bz_mgmt_fade_workspace(in_space,  BZ_ANIM_SWITCH_WS, 0.0f, 1.0f, 200, 0, bz_linear_tween);
-	} else {
-		bz_mgmt_zoom_workspace(out_space, BZ_ANIM_SWITCH_WS, 1.0f, 0.6f, 200, 0, bz_ease_out_cubic_tween);
-		bz_mgmt_fade_workspace(out_space, BZ_ANIM_SWITCH_WS, 1.0f, 0.0f, 200, 0, bz_linear_tween);
-		bz_mgmt_zoom_workspace(in_space,  BZ_ANIM_SWITCH_WS, 1.4f, 1.0f, 200, 0, bz_ease_out_cubic_tween);
-		bz_mgmt_fade_workspace(in_space,  BZ_ANIM_SWITCH_WS, 0.0f, 1.0f, 200, 0, bz_linear_tween);
-	}
-}
-
-static void bz_input_reorder_workspace_animation(
-	struct bz_workspace *out_space,
-	struct bz_workspace *in_space,
-	enum bz_in_out direction,
-	int32_t anim_id
-) {
-	// -- Time Sync Start --------------------------------------------------------------------------
-	bz_animation_synchronize_start(0);
-
-	// Transition out
-	if (out_space != nullptr) {
-		bz_mgmt_fade_workspace(out_space, anim_id, 0.0f, 1.0f, 150,   0, bz_linear_tween);
-		bz_mgmt_fade_workspace(out_space, anim_id, 1.0f, 0.0f, 150, 150, bz_linear_tween);
-		if (direction == BZ_IN) {
-			bz_mgmt_zoom_workspace(out_space, anim_id, 0.9f, 1.2f, 300, 0, bz_linear_tween);
-		} else {
-			bz_mgmt_zoom_workspace(out_space, anim_id, 1.1f, 0.8f, 300, 0, bz_linear_tween);
-		}
-	}
-
-	// Transition in
-	if (direction == BZ_IN) {
-		bz_mgmt_zoom_workspace(in_space, anim_id, 1.0f, 0.9f, 100,   0, bz_ease_in_sine_tween);
-		bz_mgmt_zoom_workspace(in_space, anim_id, 0.9f, 1.0f, 200, 100, bz_ease_inout_back_tween);
-	} else {
-		bz_mgmt_zoom_workspace(in_space, anim_id, 1.0f, 1.1f, 100,   0, bz_ease_in_sine_tween);
-		bz_mgmt_zoom_workspace(in_space, anim_id, 1.1f, 1.0f, 200, 100, bz_ease_inout_back_tween);
-	}
-
-	bz_animation_synchronize_end();
-	// -- Time Sync End ----------------------------------------------------------------------------
-}
-
-static void bz_input_reorder_workspace(struct bz_breezy *breezy, enum bz_in_out direction)
-{
-	struct bz_workspace *target = bz_input_get_target_workspace(breezy, direction, false);
-	if (target == nullptr) {
-		return; // This should never come up.
-	}
-
-	// Swap the order of these two items
-	struct bz_window_mgmt *mgmt = &breezy->window_mgmt;
-	breezy->window_mgmt.transitioning_space = target;
-	breezy->window_mgmt.transition_on_top = direction == BZ_IN;
-	int status = bz_list_swap_items(mgmt->workspaces, mgmt->current_space, target);
-	if (status != 0) {
-		bz_error(BZ_LOG_INPUT, "Failed to swap workspaces.");
-		return;
-	}
-
-	bz_mgmt_normalize_workspaces(breezy);
-	bz_graphics_schedule_render(breezy);
-
-	// Transition the workspaces
-	struct bz_workspace *out_space = breezy->window_mgmt.transitioning_space;
-	struct bz_workspace *in_space = breezy->window_mgmt.current_space;
-	bz_input_reorder_workspace_animation(out_space, in_space, direction, BZ_ANIM_REORDER_WS);
-}
-
-static void bz_input_move_window_to_workspace(struct bz_breezy *breezy, enum bz_in_out direction)
-{
-	// Look up our source workspace/window/section.
-	struct bz_workspace *source = breezy->window_mgmt.current_space;
-	struct bz_surface *source_surface = bz_mgmt_get_active_surface(&breezy->window_mgmt);
-	source_surface = bz_get_root_surface(source_surface); // Ensure we have a toplevel.
-	if (source_surface == nullptr || source_surface->role != BZ_SURF_ROLE_XDG_TOPLEVEL) {
-		bz_error(BZ_LOG_INPUT, "Failed to move window between workspaces: No source surface.");
-		return;
-	}
-	struct bz_section *source_section = source_surface->section;
-	if (source_section == nullptr) {
-		bz_error(BZ_LOG_INPUT, "Failed to move window between workspaces: No source section.");
-		return;
-	}
-	struct bz_position centerpoint = {
-		.x = source_section->bounds.x + source_section->bounds.w/2,
-		.y = source_section->bounds.y + source_section->bounds.h/2
-	};
-
-	// Look up our target workspace/section
-	struct bz_workspace *target = bz_input_get_target_workspace(breezy, direction, false);
-	if (target == nullptr) { return; } // This should never come up.
-	struct bz_section *target_section = bz_mgmt_get_leaf_at_coordinates(target->root, centerpoint);
-	target_section = target_section == nullptr
-		? target->root
-		: bz_mgmt_get_nearest_window(target_section, centerpoint);
-	if (target_section == nullptr) { // Can happen if there are no windows in target section
-		target_section = target->root;
-	}
-
-	// Move the window
-	bz_mgmt_move_section_across_workspaces(&breezy->user_config, source, source_section, target, target_section);
-
-	// Update our workspaces
-	breezy->window_mgmt.transitioning_space = breezy->window_mgmt.current_space;
-	breezy->window_mgmt.transition_on_top = direction == BZ_IN;
-	breezy->window_mgmt.current_space = target;
-	bz_mgmt_normalize_workspaces(breezy);
-	bz_graphics_schedule_render(breezy);
-
-	// Transition the workspaces
-	struct bz_workspace *out_space = breezy->window_mgmt.transitioning_space;
-	struct bz_workspace *in_space = breezy->window_mgmt.current_space;
-	bz_input_reorder_workspace_animation(out_space, in_space, direction, BZ_ANIM_MOVE_WINDOW_WS);
-
-	// Remove the transition from the active/source window, including its subsurfaces and popups.
-	struct bz_surface *inner; bz_list_foreach(inner, source_surface->active_state->surface_stack) {
-		bz_mgmt_remove_animation_by_id(inner, BZ_ANIM_MOVE_WINDOW_WS);
-	}
-	struct bz_xdg_popup *popup; bz_list_foreach(popup, source_surface->popups) {
-		struct bz_surface *pu_inner; bz_list_foreach(pu_inner, popup->wlsurface->active_state->surface_stack) {
-			bz_mgmt_remove_animation_by_id(pu_inner, BZ_ANIM_MOVE_WINDOW_WS);
 		}
 	}
 }

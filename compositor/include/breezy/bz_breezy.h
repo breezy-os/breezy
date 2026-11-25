@@ -5,7 +5,6 @@
 
 #include <stdint.h>
 
-#include <xf86drmMode.h>
 #include <gbm.h>
 #include <EGL/egl.h>
 #include <libseat.h>
@@ -96,28 +95,23 @@ struct bz_wayland {
 enum bz_in_out { BZ_IN, BZ_OUT };
 
 struct bz_window_mgmt {
+	struct bz_user_config *config; // Points to breezy->user_config
 
+	struct bz_surface *keyboard_focus; // nullptr if all current workspaces are empty.
 	struct bz_surface *pointer_focus;  // nullptr if cursor isn't above a surface
 	struct bz_position last_cursor_loc;
 	struct bz_section *resize_divider; // nullptr if not actively resizing
+
+	struct bz_list *active_outputs; // List of "struct bz_active_output *".
+};
+
+struct bz_active_output {
+	struct bz_output *output;
 
 	struct bz_list *workspaces; // List of "struct bz_workspace *".
 	struct bz_workspace *current_space;
 	struct bz_workspace *transitioning_space; // Non-null when another space has active animations
 	bool transition_on_top;
-};
-
-struct bz_workspace {
-	struct bz_section *root;
-
-	/**
-	 * These are keyboard-focusable surfaces, and include xdg_toplevel, xdg_popup, and sometimes
-	 * wlr_layer_surfaces. The final item in the list has "keyboard focus". Mostly intended for
-	 * returning focus to the previously-focused window on request or when the current one closes.
-	 */
-	struct bz_list *activable_surfaces; // Each item is of type "struct bz_surface *"
-
-	struct bz_list *active_animations;
 };
 
 struct bz_user_config {

@@ -274,9 +274,9 @@ static void bz_seat_get_keyboard(
 
 	// If the active/focused surface belongs to the current client, then we should also send it the
 	//   keyboard "enter + modifiers" events.
-	struct bz_surface *active_surf = bz_mgmt_get_active_surface(&breezy->window_mgmt);
+	struct bz_surface *active_surf = breezy->window_mgmt.keyboard_focus;
 	if (active_surf != nullptr && wl_resource_get_client(active_surf->resource) == client) {
-		bz_mgmt_notify_kb_enter(
+		bz_keyboard_notify_enter(
 			wl_display_next_serial(breezy->wayland.display),
 			wl_display_next_serial(breezy->wayland.display),
 			breezy->input.xkb_state,
@@ -432,6 +432,27 @@ static void bz_keyboard_release(struct wl_client *client, struct wl_resource *re
 	wl_resource_destroy(resource);
 }
 
+void bz_keyboard_notify_enter(
+	uint32_t enter_serial,
+	uint32_t modifiers_serial,
+	struct xkb_state *xkbstate,
+	struct wl_resource *keyboard,
+	struct wl_resource *surface
+) {
+	struct wl_array keys;
+	wl_array_init(&keys); // TODO-dl??: Populate this properly
+	wl_keyboard_send_enter(keyboard, enter_serial, surface, &keys);
+	wl_keyboard_send_modifiers(
+		keyboard,
+		modifiers_serial,
+		xkb_state_serialize_mods(xkbstate,   XKB_STATE_MODS_DEPRESSED),
+		xkb_state_serialize_mods(xkbstate,   XKB_STATE_MODS_LATCHED),
+		xkb_state_serialize_mods(xkbstate,   XKB_STATE_MODS_LOCKED),
+		xkb_state_serialize_layout(xkbstate, XKB_STATE_LAYOUT_EFFECTIVE)
+	);
+	wl_array_release(&keys);
+}
+
 
 // =================================================================================================
 //  wl_output
@@ -489,6 +510,7 @@ const struct wl_output_interface bz_output_implementation = {
 static void bz_output_release(struct wl_client *client, struct wl_resource *resource) {
 	bz_error(BZ_LOG_WL_DEVICES, "wl_output.release not implemented");
 	// TODO
+	// TODO: Also clean up references inside window_mgmt
 }
 
 

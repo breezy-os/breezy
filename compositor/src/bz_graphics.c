@@ -67,7 +67,7 @@ static char *bz_get_egl_error_text(EGLint error);
 static void bz_gles_print_egl_error(char *function_name, EGLint error);
 static void bz_gles_render_and_commit(void *data);
 static void bz_gles_render_background(struct bz_breezy *breezy);
-static void bz_gles_render_applications(struct bz_breezy *breezy);
+static void bz_gles_render_applications(struct bz_breezy *breezy, struct bz_active_output *output);
 static void bz_gles_render_workspace(struct bz_breezy *breezy, struct bz_workspace *workspace, GLuint client_program);
 static void bz_gles_render_surface(GLuint client_program, struct bz_surface *surface, uint32_t corner_radius);
 static void bz_gles_draw_surface(GLuint client_program, struct bz_surface *surface, uint32_t corner_radius);
@@ -488,10 +488,13 @@ void bz_drm_handle_pageflip(
 
 	// Emit the Wayland "done" event for all active frame callbacks.
 	uint32_t timestamp = (uint32_t)((uint64_t)tv_sec * 1000 + tv_usec / 1000);
-	struct bz_surface *surface;
-	bz_list_foreach(surface, breezy->window_mgmt.current_space->activable_surfaces) {
-		if (surface->role == BZ_SURF_ROLE_XDG_TOPLEVEL) {
-			bz_graphics_process_frame_callbacks(surface, timestamp);
+	struct bz_active_output *output; bz_list_foreach(output, breezy->window_mgmt.active_outputs) {
+		struct bz_surface *surface; bz_list_foreach(surface, output->current_space->activable_surfaces) {
+			// TODO-dl14: I don't know why we're limiting to just TOPLEVELS, or why we treat popups separate
+			//   in the function itself. Just handle all activable surfaces here..?
+			if (surface->role == BZ_SURF_ROLE_XDG_TOPLEVEL) {
+				bz_graphics_process_frame_callbacks(surface, timestamp);
+			}
 		}
 	}
 
@@ -925,6 +928,9 @@ static void bz_gles_render_and_commit(void *data) {
 		return;
 	}
 
+	// TODO: Support multiple outputs. We may want to provide "output" as a parameter to this fn?
+	struct bz_active_output *output = breezy->window_mgmt.active_outputs->head->data;
+
 	// -- Render time! --
 	glViewport(0, 0, breezy->drm.current_output->output_bounds.w, breezy->drm.current_output->output_bounds.h);
 	glClear(GL_COLOR_BUFFER_BIT);
@@ -935,17 +941,17 @@ static void bz_gles_render_and_commit(void *data) {
 
 	// Schedule a new render if we have active animations. Comes before animation processing so the
 	//   screen doesn't get stuck displaying the final frame of the previous animation(s).
-	if (breezy->window_mgmt.current_space->active_animations->length > 0 ||
+	if (output->current_space->active_animations->length > 0 ||
 	(
-		breezy->window_mgmt.transitioning_space != nullptr &&
-		breezy->window_mgmt.transitioning_space->active_animations->length > 0
+		output->transitioning_space != nullptr &&
+		output->transitioning_space->active_animations->length > 0
 	)) {
 		bz_graphics_schedule_render(breezy);
 	}
 
 	if (breezy->gl.vbo != 0) {
 		bz_gles_render_background(breezy);   // First, render the desktop background,
-		bz_gles_render_applications(breezy); // ...then the applications,
+		bz_gles_render_applications(breezy, output); // ...then the applications,
 		bz_gles_render_cursor(breezy);       // ...and lastly put the cursor on the top.
 	}
 
@@ -1025,7 +1031,7 @@ static void bz_gles_render_background(struct bz_breezy *breezy)
 	}
 }
 
-static void bz_gles_render_applications(struct bz_breezy *breezy)
+static void bz_gles_render_applications(struct bz_breezy *breezy, struct bz_active_output *output)
 {
 	// Load our program
 	GLuint client_program = breezy->gl.client_shader_program;
@@ -1041,17 +1047,17 @@ static void bz_gles_render_applications(struct bz_breezy *breezy)
 	glEnableVertexAttribArray(1);
 
 	// ...then render each activable surface
-	if (breezy->window_mgmt.transition_on_top) {
-		bz_gles_render_workspace(breezy, breezy->window_mgmt.current_space, client_program);
+	if (output->transition_on_top) {
+		bz_gles_render_workspace(breezy, output->current_space, client_program);
 	}
 	if (
-		breezy->window_mgmt.transitioning_space != nullptr &&
-		breezy->window_mgmt.transitioning_space->active_animations->length > 0
+		output->transitioning_space != nullptr &&
+		output->transitioning_space->active_animations->length > 0
 	) {
-		bz_gles_render_workspace(breezy, breezy->window_mgmt.transitioning_space, client_program);
+		bz_gles_render_workspace(breezy, output->transitioning_space, client_program);
 	}
-	if (!breezy->window_mgmt.transition_on_top) {
-		bz_gles_render_workspace(breezy, breezy->window_mgmt.current_space, client_program);
+	if (!output->transition_on_top) {
+		bz_gles_render_workspace(breezy, output->current_space, client_program);
 	}
 }
 
@@ -1510,13 +1516,7 @@ int bz_graphics_deactivate(struct bz_breezy *breezy)
 	return retVal;
 }
 
-/**
- * Processes all frame callbacks for the given list of surfaces (of type "struct bz_surface *"),
- * submitting the "done" request for each surface that has an active frame request and is visible,
- * and then cleans up those callbacks.
- *
- * (Exposed as "public" for testing purposes only.)
- */
+/** (Exposed as "public" for testing purposes only.) */
 void bz_graphics_process_frame_callbacks(struct bz_surface *surface, uint32_t timestamp)
 {
 	// First, process the callbacks for each item in the surface stack.
