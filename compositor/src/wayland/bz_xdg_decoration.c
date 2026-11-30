@@ -144,7 +144,12 @@ static void bz_zxdg_decoration_manager_v1_get_toplevel_decoration(
 void bz_xdg_toplevel_decoration_dtor(struct wl_resource *resource)
 {
 	struct bz_xdg_toplevel_decoration *data = wl_resource_get_user_data(resource);
-	data->toplevel->decoration = nullptr;
+
+	// Sever the link to its toplevel surface object
+	if (data->toplevel != nullptr) {
+		data->toplevel->decoration = nullptr;
+	}
+
 	free(data);
 }
 

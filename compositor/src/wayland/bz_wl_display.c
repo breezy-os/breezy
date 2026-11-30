@@ -622,9 +622,6 @@ void bz_surface_dtor(struct wl_resource *data)
 	// Remove it from our window management functionality
 	bz_window_untrack_surface_on_destroy(bzsurf);
 
-	// Clear any of its animations
-	bz_list_free(bzsurf->transformations, free);
-
 	// If this is destroying a child, remove it from its parent.
 	bz_sever_child_from_parent(bzsurf); // No-op if not a child.
 
@@ -665,10 +662,12 @@ void bz_surface_dtor(struct wl_resource *data)
 
 	// If it's a toplevel surface, remove its animations from its workspace.
 	if (bzsurf->role == BZ_SURF_ROLE_XDG_TOPLEVEL && bzsurf->xdgtoplevel != nullptr) {
-		struct bz_animation *anim; bz_list_foreach(anim, bzsurf->xdgtoplevel->wlsurface->transformations) {
+		struct bz_animation *anim; bz_list_foreach(anim, bzsurf->transformations) {
 			bz_list_remove(bzsurf->xdgtoplevel->workspace->active_animations, anim, nullptr);
 		}
 	}
+	// ...and from the surface itself.
+	bz_list_free(bzsurf->transformations, free);
 
 	// If it's a cursor surface, free the role data
 	if (bzsurf->role == BZ_SURF_ROLE_WL_CURSOR && bzsurf->cursor != nullptr) {

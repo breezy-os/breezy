@@ -934,6 +934,11 @@ void bz_xdg_toplevel_dtor(struct wl_resource *data)
 		}
 	}
 
+	// Sever the link to its decoration object
+	if (toplevel_data->decoration != nullptr) {
+		toplevel_data->decoration->toplevel = nullptr;
+	}
+
 	free(toplevel_data);
 }
 

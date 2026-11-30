@@ -53,6 +53,7 @@ static void bz_tile_collapse_split(struct bz_user_config *config, struct bz_spli
 static void bz_tile_flatten_similar_nested_splits(struct bz_split *parent);
 
 // -- Windows --
+static void bz_window_track_activable_surface(struct bz_window_mgmt *mgmt, struct bz_surface *surface);
 static struct bz_surface *bz_window_check_surface_for_overlap(struct bz_active_output *output, struct bz_surface *surface, struct bz_position position);
 static struct bz_surface *bz_window_get_parent_activable_surface(struct bz_surface *surface);
 
@@ -1384,10 +1385,13 @@ void bz_window_display_window(
 		bz_anim_fade_surface(surface, 0, 0.0f, 1.0f, 100, 0, bz_linear_tween);
 
 	} else if (surface->role == BZ_SURF_ROLE_XDG_POPUP) {
-		// Focus the new window
-		bz_focus_clear_keyboard_focus(mgmt);
-		bz_focus_set_keyboard_focus(mgmt, surface); // TODO-dl14: We never used to send the kb enter events here... any reason?
-		bz_tile_center_cursor_on_active_section(breezy);
+		// Popups only claim keyboard focus when a "grab" event is submitted. No need to do it here.
+		//   Still need to track the popup though, just not change focus.
+		bz_window_track_activable_surface(mgmt, surface);
+		struct bz_surface *toplevel = bz_popup_get_associated_toplevel(surface);
+		if (toplevel->appears_focused) {
+			bz_focus_update_focus_for_children(surface, true);
+		}
 
 	} else {
 		bz_warn(BZ_LOG_WINDOW_MGMT, "Non-toplevel surface provided in window manager: %d", surface->role);
@@ -1420,44 +1424,47 @@ int bz_window_close(struct bz_surface *surface)
 /** Handles surface destructors by removing the surface from our global tracking list. */
 void bz_window_untrack_surface_on_destroy(struct bz_surface *surface_data)
 {
-	if (
-		surface_data->role != BZ_SURF_ROLE_XDG_TOPLEVEL &&
-		surface_data->role != BZ_SURF_ROLE_XDG_POPUP
-	) {
-		return; // We only care about toplevels and popups for this.
-	}
-
 	// Collect some useful references
 	struct wl_client *client = wl_resource_get_client(surface_data->resource);
 	struct bz_client *client_data = wl_client_get_user_data(client);
 	struct bz_window_mgmt *mgmt = &client_data->breezy->window_mgmt;
 
-	// There's no telling which workspace this surface belongs to. Gotta check 'em all!
-	struct bz_active_output *output; bz_list_foreach(output, mgmt->active_outputs) {
-		struct bz_workspace *space; bz_list_foreach(space, output->workspaces) {
-			// Remove the bz_surface from our globally-tracked list of activable surfaces
-			int status = bz_list_remove(space->activable_surfaces, surface_data, nullptr);
-			if (status == 1) {
-				// Remove the bz_section from our tile manager.
-				if (surface_data->section != nullptr) {
-					bz_tile_delete_section(mgmt, surface_data->section);
-				}
+	// We only care about toplevels and popups for our activable_surfaces list
+	if (
+		surface_data->role == BZ_SURF_ROLE_XDG_TOPLEVEL ||
+		surface_data->role == BZ_SURF_ROLE_XDG_POPUP
+	) {
+		// There's no telling which workspace this surface belongs to. Gotta check 'em all!
+		bool found = false;
+		struct bz_active_output *output; bz_list_foreach(output, mgmt->active_outputs) {
+			struct bz_workspace *space; bz_list_foreach(space, output->workspaces) {
+				// Remove the bz_surface from our globally-tracked list of activable surfaces
+				int status = bz_list_remove(space->activable_surfaces, surface_data, nullptr);
+				if (status == 1) {
+					found = true;
 
-				// No need to emit leave events since the targeted surface was destroyed.
-				if (mgmt->pointer_focus == surface_data) {
-					mgmt->pointer_focus = nullptr;
-				}
+					// Remove the bz_section from our tile manager.
+					if (surface_data->section != nullptr) {
+						bz_tile_delete_section(mgmt, surface_data->section);
+					}
 
-				// If we removed the surface that had keyboard focus, then look for a new surface to focus.
-				if (mgmt->keyboard_focus == surface_data) {
-					mgmt->keyboard_focus = nullptr;
-					bz_focus_update_focus_for_full_tree(surface_data, false);
-					bz_focus_auto_focus(mgmt);
+					break; // No need to check the other outputs/spaces. Already found it.
 				}
-
-				return; // No need to check the other outputs/spaces. Already found it.
 			}
+			if (found) { break; }
 		}
+	}
+
+	// No need to emit leave events since the targeted surface was destroyed.
+	if (mgmt->pointer_focus == surface_data) {
+		mgmt->pointer_focus = nullptr;
+	}
+
+	// If we removed the surface that had keyboard focus, then look for a new surface to focus.
+	if (mgmt->keyboard_focus == surface_data) {
+		mgmt->keyboard_focus = nullptr;
+		bz_focus_update_focus_for_full_tree(surface_data, false);
+		bz_focus_auto_focus(mgmt);
 	}
 }
 
@@ -1482,6 +1489,34 @@ struct bz_surface *bz_window_get_surface_at_position(
 
 	// Nothing found.
 	return nullptr;
+}
+
+
+static void bz_window_track_activable_surface(struct bz_window_mgmt *mgmt, struct bz_surface *surface)
+{
+	// We only track popups and toplevels.
+	if (surface->role != BZ_SURF_ROLE_XDG_POPUP && surface->role != BZ_SURF_ROLE_XDG_TOPLEVEL) {
+		return;
+	}
+
+	// TODO: Support multiple outputs.
+	struct bz_active_output *output = mgmt->active_outputs->head->data;
+
+	// Move the new surface to the end of our active surface list
+	const int move_result = bz_list_move_item_to_end(output->current_space->activable_surfaces, surface);
+	if (move_result == -2) {
+		// Surface wasn't in the list -- must've just been created. Append it to the list.
+		const int append_status = bz_list_append(output->current_space->activable_surfaces, surface);
+		if (append_status < 0) {
+			bz_error(BZ_LOG_WINDOW_MGMT,
+				"Failed appending the surface to our surface list. %d", append_status);
+			return;
+		}
+	} else if (move_result < 0) {
+		bz_error(BZ_LOG_WINDOW_MGMT,
+			"Failed moving the surface to the end of our surface list. %d", move_result);
+		return;
+	}
 }
 
 static struct bz_surface *bz_window_check_surface_for_overlap(
@@ -1617,24 +1652,7 @@ void bz_focus_set_keyboard_focus(struct bz_window_mgmt *mgmt, struct bz_surface 
 		return;
 	}
 
-	// TODO: Support multiple outputs.
-	struct bz_active_output *output = mgmt->active_outputs->head->data;
-
-	// Move the new surface to the end of our active surface list
-	const int move_result = bz_list_move_item_to_end(output->current_space->activable_surfaces, surface);
-	if (move_result == -2) {
-		// Surface wasn't in the list -- must've just been created. Append it to the list.
-		const int append_status = bz_list_append(output->current_space->activable_surfaces, surface);
-		if (append_status < 0) {
-			bz_error(BZ_LOG_WINDOW_MGMT,
-				"Failed appending the surface to our surface list. %d", append_status);
-			return;
-		}
-	} else if (move_result < 0) {
-		bz_error(BZ_LOG_WINDOW_MGMT,
-			"Failed moving the surface to the end of our surface list. %d", move_result);
-		return;
-	}
+	bz_window_track_activable_surface(mgmt, surface);
 
 	if (mgmt->keyboard_focus == surface) {
 		return; // Nothing to do

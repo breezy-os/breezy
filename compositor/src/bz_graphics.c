@@ -490,11 +490,7 @@ void bz_drm_handle_pageflip(
 	uint32_t timestamp = (uint32_t)((uint64_t)tv_sec * 1000 + tv_usec / 1000);
 	struct bz_active_output *output; bz_list_foreach(output, breezy->window_mgmt.active_outputs) {
 		struct bz_surface *surface; bz_list_foreach(surface, output->current_space->activable_surfaces) {
-			// TODO-dl14: I don't know why we're limiting to just TOPLEVELS, or why we treat popups separate
-			//   in the function itself. Just handle all activable surfaces here..?
-			if (surface->role == BZ_SURF_ROLE_XDG_TOPLEVEL) {
-				bz_graphics_process_frame_callbacks(surface, timestamp);
-			}
+			bz_graphics_process_frame_callbacks(surface, timestamp);
 		}
 	}
 
@@ -674,7 +670,7 @@ static int bz_gles_init(struct bz_breezy *breezy)
 		EGL_RED_SIZE, 8,
 		EGL_GREEN_SIZE, 8,
 		EGL_BLUE_SIZE, 8,
-		EGL_ALPHA_SIZE, 0,
+		EGL_ALPHA_SIZE, 8,
 		EGL_DEPTH_SIZE, 16,
 		EGL_STENCIL_SIZE, 8,
 		EGL_NONE
@@ -1093,7 +1089,7 @@ static void bz_gles_render_surface(GLuint client_program, struct bz_surface *sur
 		}
 	}
 
-	// Next, render each popup.
+	// Next, render each popup. Putting it here ensures popups are always on top.
 	struct bz_xdg_popup *popup; bz_list_foreach(popup, surface->popups) {
 		bz_gles_render_surface(client_program, popup->wlsurface, corner_radius);
 	}
@@ -1519,10 +1515,8 @@ int bz_graphics_deactivate(struct bz_breezy *breezy)
 /** (Exposed as "public" for testing purposes only.) */
 void bz_graphics_process_frame_callbacks(struct bz_surface *surface, uint32_t timestamp)
 {
-	// First, process the callbacks for each item in the surface stack.
-	struct bz_surface *stack_item; bz_list_foreach(stack_item, surface->active_state->surface_stack) {
+	struct bz_surface *stack_item; bz_list_foreach(stack_item, surface->active_state->surface_stack) { // TODO-dl14: Hit a heap-use-after-free here quitting chromium-wl's "didn't close correctly" popup. Surface was already freed.
 		if (stack_item == surface) {
-			// TODO-dl14: Only emit for surfaces that are visible.
 			struct wl_resource *curr_cb;
 			bz_list_foreach(curr_cb, stack_item->active_state->frame_callbacks) {
 				wl_callback_send_done(curr_cb, timestamp);
@@ -1532,10 +1526,5 @@ void bz_graphics_process_frame_callbacks(struct bz_surface *surface, uint32_t ti
 		} else {
 			bz_graphics_process_frame_callbacks(stack_item, timestamp);
 		}
-	}
-
-	// Next, process the callbacks for each popup.
-	struct bz_xdg_popup *popup; bz_list_foreach(popup, surface->popups) {
-		bz_graphics_process_frame_callbacks(popup->wlsurface, timestamp);
 	}
 }
