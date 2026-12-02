@@ -1098,7 +1098,7 @@ static void bz_gles_render_surface(GLuint client_program, struct bz_surface *sur
 static void bz_gles_draw_surface(GLuint client_program, struct bz_surface *surface, uint32_t corner_radius)
 {
 	struct bz_renderable renderable = surface->renderable;
-	if (renderable.texture != 0 && surface->active_state->buffer != nullptr) {
+	if (renderable.texture != 0) {
 		// Load our surface projection matrix
 		bz_mat3 projection = {0};
 		struct bz_rect *bounds = &renderable.render_bounds;

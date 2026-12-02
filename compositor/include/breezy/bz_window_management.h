@@ -102,6 +102,8 @@ void bz_focus_clear_pointer_focus(struct bz_window_mgmt *mgmt);
 void bz_focus_clear_keyboard_focus(struct bz_window_mgmt *mgmt);
 void bz_focus_set_pointer_focus(struct bz_window_mgmt *mgmt, struct bz_surface *surface);
 void bz_focus_set_keyboard_focus(struct bz_window_mgmt *mgmt, struct bz_surface *surface);
+void bz_focus_update_focus_for_full_tree(struct bz_surface *surface, bool is_focused);
+void bz_focus_update_focus_for_children(struct bz_surface *surface, bool is_focused);
 
 
 // -- Animation --

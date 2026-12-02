@@ -18,6 +18,8 @@ void bz_wp_fractional_scale_manager_v1_constructor(struct wl_client *client, voi
 struct bz_wp_fractional_scale {
 	struct wl_resource *resource; // wp_fractional_scale
 	struct bz_surface *surface;
+
+	uint32_t last_sent_scale;
 };
 
 // #################################################################################################

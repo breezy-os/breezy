@@ -193,19 +193,24 @@ static void bz_input_process_pointer_motion_event(
 	} else {
 		// Check for surface enter/leave events
 		struct bz_surface *surf = bz_window_get_surface_at_position(&breezy->window_mgmt, breezy->window_mgmt.last_cursor_loc);
-		if (surf != nullptr) {
+		if (surf == nullptr) {
+			bz_focus_clear_pointer_focus(&breezy->window_mgmt);
+		} else {
 			if (surf != breezy->window_mgmt.pointer_focus) {
 				bz_focus_clear_pointer_focus(&breezy->window_mgmt);
 				bz_focus_set_pointer_focus(&breezy->window_mgmt, surf);
 			}
-			if (surf != breezy->window_mgmt.keyboard_focus) {
-				// TODO-dl??: ...popups can have kb focus, but I don't want to REMOVE their focus
-				//     until the mouse cursor has entered a totally different toplevel. ...I think.
+
+			// "A sub-surface never has the keyboard focus of any seat."
+			// Also, keyboard focus only moves to a popup that asked for it with xdg_popup::grab.
+			if (
+				surf->role != BZ_SURF_ROLE_WL_SUBSURFACE &&
+				surf->role != BZ_SURF_ROLE_XDG_POPUP &&
+				surf != breezy->window_mgmt.keyboard_focus
+			) {
 				bz_focus_clear_keyboard_focus(&breezy->window_mgmt);
 				bz_focus_set_keyboard_focus(&breezy->window_mgmt, surf);
 			}
-		} else {
-			bz_focus_clear_pointer_focus(&breezy->window_mgmt);
 		}
 
 		// Send motion events to all the focused surface's wl_pointers.

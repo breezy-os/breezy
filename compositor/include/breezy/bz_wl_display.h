@@ -62,6 +62,8 @@ enum bz_surface_role {
 
 struct bz_surface_state {
 	struct wl_resource *buffer;
+	struct wl_listener buffer_destroy_listener;
+
 	struct bz_list *frame_callbacks; // List of "struct wl_resource *" (wl_callback objects)
 
 	// Last item is "on top". Includes the current surface and all child subsurfaces.

@@ -59,8 +59,6 @@ static struct bz_surface *bz_window_get_parent_activable_surface(struct bz_surfa
 
 // -- Focus --
 static void bz_focus_auto_focus(struct bz_window_mgmt *mgmt);
-static void bz_focus_update_focus_for_full_tree(struct bz_surface *surface, bool is_focused);
-static void bz_focus_update_focus_for_children(struct bz_surface *surface, bool is_focused);
 
 // -- Animation --
 static void bz_anim_add_animation(struct bz_surface *surface, struct bz_animation *animation);
@@ -1361,6 +1359,7 @@ void bz_window_display_window(
 	struct bz_window_mgmt *mgmt = &breezy->window_mgmt;
 
 	// Make sure it isn't already being displayed.
+	// TODO-dl??: This is called on basically every commit. Let's make it more efficient.
 	struct bz_active_output *output; bz_list_foreach(output, mgmt->active_outputs) {
 		struct bz_workspace *space; bz_list_foreach(space, output->workspaces) {
 			if (bz_list_contains(space->activable_surfaces, surface)) {
@@ -1651,6 +1650,10 @@ void bz_focus_set_keyboard_focus(struct bz_window_mgmt *mgmt, struct bz_surface 
 		bz_error(BZ_LOG_WINDOW_MGMT, "New surface must be defined when setting keyboard focus.");
 		return;
 	}
+	if (surface->role != BZ_SURF_ROLE_XDG_TOPLEVEL && surface->role != BZ_SURF_ROLE_XDG_POPUP) {
+		bz_error(BZ_LOG_WINDOW_MGMT, "Attempted to assign keyboard focus to a non-focus-assignable role.");
+		return;
+	}
 
 	bz_window_track_activable_surface(mgmt, surface);
 
@@ -1672,6 +1675,31 @@ void bz_focus_set_keyboard_focus(struct bz_window_mgmt *mgmt, struct bz_surface 
 	}
 	mgmt->keyboard_focus = surface;
 	bz_focus_update_focus_for_full_tree(surface, true);
+}
+
+void bz_focus_update_focus_for_full_tree(struct bz_surface *surface, bool is_focused)
+{
+	struct bz_surface *root_surf = bz_get_root_surface(surface);
+	if (root_surf != nullptr) { // Should never be null.
+		bz_focus_update_focus_for_children(root_surf, is_focused);
+	}
+}
+
+void bz_focus_update_focus_for_children(struct bz_surface *surface, bool is_focused)
+{
+	// First, set the focus for each item in the surface stack.
+	struct bz_surface *stack_item; bz_list_foreach(stack_item, surface->active_state->surface_stack) {
+		if (stack_item == surface) {
+			stack_item->appears_focused = is_focused;
+		} else {
+			bz_focus_update_focus_for_children(stack_item, is_focused);
+		}
+	}
+
+	// Next, set the focus for each popup.
+	struct bz_xdg_popup *popup; bz_list_foreach(popup, surface->popups) {
+		bz_focus_update_focus_for_children(popup->wlsurface, is_focused);
+	}
 }
 
 /**
@@ -1706,31 +1734,6 @@ static void bz_focus_auto_focus(struct bz_window_mgmt *mgmt)
 			bz_focus_clear_keyboard_focus(mgmt);
 			bz_focus_set_keyboard_focus(mgmt, new_focus);
 		}
-	}
-}
-
-static void bz_focus_update_focus_for_full_tree(struct bz_surface *surface, bool is_focused)
-{
-	struct bz_surface *root_surf = bz_get_root_surface(surface);
-	if (root_surf != nullptr) { // Should never be null.
-		bz_focus_update_focus_for_children(root_surf, is_focused);
-	}
-}
-
-static void bz_focus_update_focus_for_children(struct bz_surface *surface, bool is_focused)
-{
-	// First, set the focus for each item in the surface stack.
-	struct bz_surface *stack_item; bz_list_foreach(stack_item, surface->active_state->surface_stack) {
-		if (stack_item == surface) {
-			stack_item->appears_focused = is_focused;
-		} else {
-			bz_focus_update_focus_for_children(stack_item, is_focused);
-		}
-	}
-
-	// Next, set the focus for each popup.
-	struct bz_xdg_popup *popup; bz_list_foreach(popup, surface->popups) {
-		bz_focus_update_focus_for_children(popup->wlsurface, is_focused);
 	}
 }
 
