@@ -7,8 +7,6 @@
 #include "bz_math.h"
 
 #define BZ_ANIM_SPEED 1.0f
-// #define BZ_ANIM_SPEED 0.2f
-// #define BZ_ANIM_SPEED 0.1f
 
 enum bz_animation_type { BZ_BOUNDS, BZ_SCALE, BZ_OPACITY, BZ_NOOP };
 

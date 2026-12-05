@@ -89,6 +89,9 @@ struct bz_surface_state {
 	struct bz_rect *window_geometry; // Nullable
 	struct bz_size *min_size;   // Nullable
 	struct bz_size *max_size;   // Nullable
+	// True if committed size matches what we recommended in XDG toplevel sequence. The value is
+	//   only meaningful for "active state" on toplevels. Ignore the value for pending states.
+	bool size_matches_recommendation;
 
 	struct bz_position offset;
 	enum wl_output_transform transform;

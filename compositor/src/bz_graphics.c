@@ -244,10 +244,10 @@ static struct bz_output *bz_drm_get_output_data(struct bz_breezy *breezy, struct
 	out->transform = breezy->user_config.output_transform;
 	out->output_bounds = (struct bz_rect){ .x = 0, .y = 0, .w = mode->hdisplay, .h = mode->vdisplay };
 	out->compositor_bounds = (struct bz_rect){
-		.x = out->output_bounds.x / (out->scale/120.0),
-		.y = out->output_bounds.y / (out->scale/120.0),
-		.w = (out->transform & 1 ? out->output_bounds.h : out->output_bounds.w) / (out->scale/120.0),
-		.h = (out->transform & 1 ? out->output_bounds.w : out->output_bounds.h) / (out->scale/120.0)
+		.x = out->output_bounds.x / (out->scale/120.0f),
+		.y = out->output_bounds.y / (out->scale/120.0f),
+		.w = (out->transform & 1 ? out->output_bounds.h : out->output_bounds.w) / (out->scale/120.0f),
+		.h = (out->transform & 1 ? out->output_bounds.w : out->output_bounds.h) / (out->scale/120.0f)
 	};
 	out->refresh_rate = mode->vrefresh * 1000;
 	out->size_in_mms = (struct bz_size){
@@ -811,11 +811,12 @@ static void bz_gles_create_unit_quad(struct bz_breezy *breezy)
 static void bz_gles_init_compositor_cursor(struct bz_breezy *breezy)
 {
 	struct bz_renderable *cursor = &breezy->gl.cursor;
+	float scale = breezy->drm.current_output->scale / 120.0f;
 	cursor->compositor_bounds.x = breezy->drm.current_output->compositor_bounds.w/2;
 	cursor->compositor_bounds.y = breezy->drm.current_output->compositor_bounds.h/2;
 	uint32_t *pixels;
 
-	XcursorImage *img = XcursorLibraryLoadImage("left_ptr", "Adwaita", 24);
+	XcursorImage *img = XcursorLibraryLoadImage("left_ptr", "Adwaita", 16 * scale);
 	if (img) {
 		cursor->compositor_bounds.w = img->width;
 		cursor->compositor_bounds.h = img->height;
@@ -823,10 +824,10 @@ static void bz_gles_init_compositor_cursor(struct bz_breezy *breezy)
 		breezy->gl.cursor_offset.y = img->yhot;
 		pixels = img->pixels;
 	} else {
-		cursor->compositor_bounds.w = 24;
-		cursor->compositor_bounds.h = 24;
-		breezy->gl.cursor_offset.x = 12;
-		breezy->gl.cursor_offset.y = 12;
+		cursor->compositor_bounds.w = 16;
+		cursor->compositor_bounds.h = 16;
+		breezy->gl.cursor_offset.x = 0;
+		breezy->gl.cursor_offset.y = 0;
 
 		pixels = calloc(cursor->compositor_bounds.w * cursor->compositor_bounds.h, sizeof(*pixels));
 		for (int32_t row = 0; row < cursor->compositor_bounds.h; row++) {
@@ -946,9 +947,9 @@ static void bz_gles_render_and_commit(void *data) {
 	}
 
 	if (breezy->gl.vbo != 0) {
-		bz_gles_render_background(breezy);   // First, render the desktop background,
+		bz_gles_render_background(breezy);           // First, render the desktop background,
 		bz_gles_render_applications(breezy, output); // ...then the applications,
-		bz_gles_render_cursor(breezy);       // ...and lastly put the cursor on the top.
+		bz_gles_render_cursor(breezy);               // ...and lastly put the cursor on the top.
 	}
 
 	// Buffer switcheroo
@@ -1153,25 +1154,26 @@ static void bz_gles_render_cursor(struct bz_breezy *breezy)
 	struct bz_rect_dbl *viewport = nullptr;
 	struct bz_size *buff_size = nullptr;
 	int32_t buff_scale = 1;
+	float output_scale = breezy->drm.current_output->scale / 120.0f;
 	if (breezy->window_mgmt.pointer_focus == nullptr) {
 		cursor = &breezy->gl.cursor;
 		cursor->render_bounds.x = cursor->compositor_bounds.x - breezy->gl.cursor_offset.x;
 		cursor->render_bounds.y = cursor->compositor_bounds.y - breezy->gl.cursor_offset.x;
-		cursor->render_bounds.w = cursor->compositor_bounds.w;
-		cursor->render_bounds.h = cursor->compositor_bounds.h;
+		cursor->render_bounds.w = cursor->compositor_bounds.w / output_scale;
+		cursor->render_bounds.h = cursor->compositor_bounds.h / output_scale;
 	} else {
 		struct wl_resource *focused_surf = breezy->window_mgmt.pointer_focus->resource;
 		struct wl_client *client = wl_resource_get_client(focused_surf);
 		struct bz_client *client_data = wl_client_get_user_data(client);
 		if (client_data->cursor_surface && client_data->cursor_surface->cursor) {
-			cursor = &client_data->cursor_surface->renderable;
-			cursor->render_bounds.x = cursor->compositor_bounds.x - client_data->cursor_surface->cursor->hotspot.x;
-			cursor->render_bounds.y = cursor->compositor_bounds.y - client_data->cursor_surface->cursor->hotspot.y;
-			cursor->render_bounds.w = cursor->compositor_bounds.w;
-			cursor->render_bounds.h = cursor->compositor_bounds.h;
 			viewport = client_data->cursor_surface->active_state->vp_source;
 			buff_size = client_data->cursor_surface->renderable.buffer_size;
 			buff_scale = client_data->cursor_surface->active_state->scale;
+			cursor = &client_data->cursor_surface->renderable;
+			cursor->render_bounds.x = cursor->compositor_bounds.x - client_data->cursor_surface->cursor->hotspot.x;
+			cursor->render_bounds.y = cursor->compositor_bounds.y - client_data->cursor_surface->cursor->hotspot.y;
+			cursor->render_bounds.w = cursor->compositor_bounds.w * output_scale;
+			cursor->render_bounds.h = cursor->compositor_bounds.h * output_scale;
 		}
 	}
 	if (cursor != nullptr && cursor->texture != 0) {

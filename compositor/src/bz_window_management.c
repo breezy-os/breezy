@@ -48,7 +48,7 @@ static void bz_tile_move_section_across_workspaces(struct bz_user_config *config
 static bool does_not_belong_to_surface(void *current, void *match_data);
 static int bz_tile_convert_root_into_child_of_new_split(struct bz_active_output *output);
 static void bz_tile_convert_window_to_split(struct bz_user_config *config, struct bz_section *section);
-static void bz_tile_redistribute_section(struct bz_user_config *config, struct bz_section *section, struct bz_rect bounds);
+static void bz_tile_redistribute_section(struct bz_user_config *config, struct bz_section *section, struct bz_rect bounds, bool skip_animation);
 static void bz_tile_collapse_split(struct bz_user_config *config, struct bz_split *split);
 static void bz_tile_flatten_similar_nested_splits(struct bz_split *parent);
 
@@ -300,8 +300,8 @@ static void bz_ws_reorder_workspace_animation(
 
 	// Transition out
 	if (out_space != nullptr) {
-		bz_anim_fade_workspace(out_space, anim_id, 0.0f, 1.0f, 150,   0, bz_linear_tween);
-		bz_anim_fade_workspace(out_space, anim_id, 1.0f, 0.0f, 150, 150, bz_linear_tween);
+		bz_anim_fade_workspace(out_space, anim_id, 0.0f, 0.5f, 150,   0, bz_linear_tween);
+		bz_anim_fade_workspace(out_space, anim_id, 0.5f, 0.0f, 150, 150, bz_linear_tween);
 		if (direction == BZ_IN) {
 			bz_anim_zoom_workspace(out_space, anim_id, 0.9f, 1.2f, 300, 0, bz_linear_tween);
 		} else {
@@ -367,7 +367,7 @@ void bz_ws_reorder_workspace(struct bz_breezy *breezy, enum bz_in_out direction)
 
 	// Swap the order of these two items
 	output->transitioning_space = target;
-	output->transition_on_top = direction == BZ_IN;
+	output->transition_on_top = true;
 	int status = bz_list_swap_items(output->workspaces, output->current_space, target);
 	if (status != 0) {
 		bz_error(BZ_LOG_INPUT, "Failed to swap workspaces.");
@@ -669,7 +669,7 @@ static void bz_tile_add_section_to_section(
 		after_section = target_section->split->sections->head->data;
 	}
 	bz_tile_link_to_parent_split(target_section->split, new_section, after_section);
-	bz_tile_redistribute_section(config, target_section, target_section->bounds);
+	bz_tile_redistribute_section(config, target_section, target_section->bounds, false);
 }
 
 /**
@@ -688,7 +688,7 @@ static void bz_tile_remove_section_from_split(
 	}
 	struct bz_split *parent_split = to_remove->parent;
 	bz_tile_unlink_from_parent_split(to_remove);
-	bz_tile_redistribute_section(config, parent_split->section, parent_split->section->bounds);
+	bz_tile_redistribute_section(config, parent_split->section, parent_split->section->bounds, false);
 	bz_tile_collapse_split(config, parent_split); // no-op if not needed
 }
 
@@ -724,8 +724,8 @@ static void bz_tile_move_section(
 	bz_tile_link_to_parent_split(destination_parent->split, section, after_section);
 
 	// Clean up
-	bz_tile_redistribute_section(config, destination_parent, destination_parent->bounds);
-	bz_tile_redistribute_section(config, source_parent, source_parent->bounds);
+	bz_tile_redistribute_section(config, destination_parent, destination_parent->bounds, false);
+	bz_tile_redistribute_section(config, source_parent, source_parent->bounds, false);
 	bz_tile_collapse_split(config, source_parent->split); // no-op if not needed
 }
 
@@ -764,7 +764,7 @@ static void bz_tile_move_section_across_workspaces(
 		after_section->window = source_surface;
 		after_section->bounds = original_bounds;
 		source_surface->section = after_section;
-		bz_tile_redistribute_section(config, after_section, new_bounds);
+		bz_tile_redistribute_section(config, after_section, new_bounds, false);
 	} else {
 		// TODO-dl14: Shrink the after_section by half to avoid cascading shrinkage..?
 		struct bz_section *new_section = bz_tile_create_new_window_section(original_bounds, source_surface);
@@ -892,12 +892,13 @@ static void bz_tile_convert_window_to_split(struct bz_user_config *config, struc
 static void bz_tile_redistribute_section(
 	struct bz_user_config *config,
 	struct bz_section *section,
-	struct bz_rect bounds
+	struct bz_rect bounds,
+	bool skip_animation
 ) {
 	if (section->type == BZ_SECTION_WINDOW) {
 		// Run an animation if the size has changed
 		bool is_section_placed = !(section->bounds.x == -1 && section->bounds.y == -1);
-		if (is_section_placed && !bz_rects_are_equal(&section->bounds, &bounds)) {
+		if (!skip_animation && is_section_placed && !bz_rects_are_equal(&section->bounds, &bounds)) {
 			bz_anim_reposition_surface(section->window, 0, section->bounds, bounds, 200, 0, bz_ease_out_cubic_tween);
 		}
 		section->bounds = bounds;
@@ -936,7 +937,7 @@ static void bz_tile_redistribute_section(
 			.w = (section->split->direction == BZ_SPLIT_DIR_COLUMN) ? bounds.w : new_size,
 			.h = (section->split->direction == BZ_SPLIT_DIR_COLUMN) ? new_size : bounds.h,
 		};
-		bz_tile_redistribute_section(config, inner, new_bounds);
+		bz_tile_redistribute_section(config, inner, new_bounds, skip_animation);
 		if (section->split->direction == BZ_SPLIT_DIR_COLUMN) {
 			pos.y += new_size + config->tile_gap;
 		} else {
@@ -987,7 +988,7 @@ static void bz_tile_collapse_split(
 			root_sect->bounds.y -= config->tile_gap;
 			root_sect->bounds.w += config->tile_gap + config->tile_gap;
 			root_sect->bounds.h += config->tile_gap + config->tile_gap;
-			bz_tile_redistribute_section(config, root_sect, root_sect->bounds);
+			bz_tile_redistribute_section(config, root_sect, root_sect->bounds, false);
 		}
 
 		return;
@@ -1157,7 +1158,7 @@ void bz_tile_move_active_section(struct bz_breezy *breezy, enum bz_direction dir
 	if (parent_split->sections->length == 2 && sibling_moving_into != nullptr && sibling_moving_into->type == BZ_SECTION_WINDOW) {
 		struct bz_section *first_item = bz_list_shift(active_section->parent->sections);
 		bz_list_append(active_section->parent->sections, first_item);
-		bz_tile_redistribute_section(&breezy->user_config, active_section->parent->section, active_section->parent->section->bounds);
+		bz_tile_redistribute_section(&breezy->user_config, active_section->parent->section, active_section->parent->section->bounds, false);
 		return;
 	}
 
@@ -1268,9 +1269,8 @@ void bz_tile_drag_divider(
 		after->bounds.x += distance;
 		after->bounds.w -= distance;
 	}
-	// TODO-dl14: ...performance? Don't want to spam-create animations here.
-	bz_tile_redistribute_section(config, before, before->bounds);
-	bz_tile_redistribute_section(config, after, after->bounds);
+	bz_tile_redistribute_section(config, before, before->bounds, true);
+	bz_tile_redistribute_section(config, after, after->bounds, true);
 }
 
 void bz_tile_center_cursor_on_active_section(

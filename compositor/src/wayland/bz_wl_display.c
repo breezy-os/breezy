@@ -1190,6 +1190,17 @@ void bz_recompute_physical_position(struct bz_surface *surface, uint64_t timesta
 	surface->renderable.render_bounds.w = surface->renderable.compositor_bounds.w;
 	surface->renderable.render_bounds.h = surface->renderable.compositor_bounds.h;
 
+	// ...but when resizing toplevels, there's some jumpy behavior due to the client not having
+	//   committed a new surface yet. To account for that, we'll override the compositor_bounds in
+	//   these situations.
+	if (
+		surface->role == BZ_SURF_ROLE_XDG_TOPLEVEL &&
+		// Don't override for windows that insist on being a different size than we ask.
+		surface->active_state->size_matches_recommendation
+	) {
+		surface->renderable.render_bounds = surface->section->bounds;
+	}
+
 	// Shift by the window geometry (when set)
 	if (surface->active_state->window_geometry) {
 		surface->renderable.render_bounds.x -= surface->active_state->window_geometry->x;
@@ -1715,6 +1726,15 @@ static struct bz_list *bz_apply_content_update(struct bz_content_update *cu)
 				int32_t swap = surface->renderable.compositor_bounds.w;
 				surface->renderable.compositor_bounds.w = surface->renderable.compositor_bounds.h;
 				surface->renderable.compositor_bounds.h = swap;
+			}
+		}
+		if (surface->role == BZ_SURF_ROLE_XDG_TOPLEVEL && surface->xdgsurface != nullptr) {
+			struct bz_xdg_surface_configure *last_acked = surface->xdgsurface->last_acked_configure;
+			if (last_acked &&
+				last_acked->toplevel.recommended_size.w == surface->renderable.compositor_bounds.w &&
+				last_acked->toplevel.recommended_size.h == surface->renderable.compositor_bounds.h
+			) {
+				surface->active_state->size_matches_recommendation = true;
 			}
 		}
 
