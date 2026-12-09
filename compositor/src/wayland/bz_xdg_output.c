@@ -59,7 +59,7 @@ static void bz_zxdg_output_manager_v1_destroy(
 	struct wl_resource *resource
 ) {
 	bz_error(BZ_LOG_WL_XDG_OUTPUT, "xdg_output_manager.destroy not implemented");
-	// TODO
+	// TODO-api
 }
 
 static void bz_zxdg_output_manager_v1_get_xdg_output(

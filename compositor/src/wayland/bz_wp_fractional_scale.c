@@ -57,7 +57,7 @@ const struct wp_fractional_scale_manager_v1_interface bz_wp_fractional_scale_man
 static void bz_wp_fractional_scale_manager_v1_destroy(struct wl_client *client, struct wl_resource *resource)
 {
 	bz_error(BZ_LOG_WL_WP_FRACTIONAL_SCALE, "wp_fractional_scale_manager_v1.destroy not implemented");
-	// TODO
+	// TODO-api
 }
 
 static void bz_wp_fractional_scale_manager_v1_get_fractional_scale(

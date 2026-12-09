@@ -240,6 +240,8 @@ struct bz_surface *bz_create_surface_data(void)
 	data->pending_state->surface_damage = bz_list_create();
 	data->pending_state->buffer_damage = bz_list_create();
 	data->pending_state->subsurface_states = bz_list_create();
+	data->pending_state->buffer_destroy_listener.notify = nullptr;
+	wl_list_init(&data->pending_state->buffer_destroy_listener.link);
 	data->pending_state->scale = 1;
 
 	data->content_updates = bz_list_create();
@@ -276,6 +278,9 @@ void bz_free_surface_data(struct bz_surface *data)
 			if (data->pending_state->max_size)        { free(data->pending_state->max_size); }
 			if (data->pending_state->min_size)        { free(data->pending_state->min_size); }
 			if (data->pending_state->window_geometry) { free(data->pending_state->window_geometry); }
+			if (data->pending_state->buffer_destroy_listener.notify != nullptr) {
+				wl_list_remove(&data->pending_state->buffer_destroy_listener.link);
+			}
 			free(data->pending_state);
 		}
 		if (data->active_state) {
@@ -291,10 +296,16 @@ void bz_free_surface_data(struct bz_surface *data)
 			if (data->active_state->max_size)        { free(data->active_state->max_size); }
 			if (data->active_state->min_size)        { free(data->active_state->min_size); }
 			if (data->active_state->window_geometry) { free(data->active_state->window_geometry); }
+			if (data->active_state->buffer_destroy_listener.notify != nullptr) {
+				wl_list_remove(&data->active_state->buffer_destroy_listener.link);
+			}
 			free(data->active_state);
 		}
 		if (data->content_updates) {
 			bz_list_free(data->content_updates, nullptr);
+		}
+		if (data->transformations) {
+			bz_list_free(data->transformations, nullptr);
 		}
 		if (data->popups) {
 			bz_list_free(data->popups, nullptr);

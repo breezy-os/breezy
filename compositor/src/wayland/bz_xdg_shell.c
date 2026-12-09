@@ -125,7 +125,7 @@ const struct xdg_wm_base_interface bz_xdg_wm_base_implementation = {
 static void bz_xdg_wm_base_destroy(struct wl_client *client, struct wl_resource *resource)
 {
 	bz_error(BZ_LOG_WL_XDG_SHELL, "xdg_wm_base.destroy not implemented");
-	// TODO
+	// TODO-api
 }
 
 static void bz_xdg_wm_base_create_positioner(
@@ -232,7 +232,7 @@ static void bz_xdg_wm_base_pong(
 	uint32_t serial
 ) {
 	bz_error(BZ_LOG_WL_XDG_SHELL, "xdg_wm_base.pong not implemented");
-	// TODO
+	// TODO-api
 }
 
 
@@ -353,7 +353,7 @@ static void bz_xdg_positioner_set_constraint_adjustment(
 	uint32_t constraint_adjustment
 ) {
 	bz_error(BZ_LOG_WL_XDG_SHELL, "xdg_positioner.set_constraint_adjustment() not implemented.");
-	// TODO
+	// TODO-api
 }
 
 static void bz_xdg_positioner_set_offset(
@@ -375,7 +375,7 @@ static void bz_xdg_positioner_set_reactive(
 	struct wl_resource *resource
 ) {
 	bz_error(BZ_LOG_WL_XDG_SHELL, "xdg_positioner.set_reactive() not implemented.");
-	// TODO
+	// TODO-api
 }
 
 static void bz_xdg_positioner_set_parent_size(
@@ -385,7 +385,7 @@ static void bz_xdg_positioner_set_parent_size(
 	int32_t parent_height
 ) {
 	bz_error(BZ_LOG_WL_XDG_SHELL, "xdg_positioner.set_parent_size() not implemented.");
-	// TODO
+	// TODO-api
 }
 
 static void bz_xdg_positioner_set_parent_configure(
@@ -394,7 +394,7 @@ static void bz_xdg_positioner_set_parent_configure(
 	uint32_t serial
 ) {
 	bz_error(BZ_LOG_WL_XDG_SHELL, "xdg_positioner.set_parent_configure() not implemented.");
-	// TODO
+	// TODO-api
 }
 
 // ---  Helpers  -----------------------------------------------------------------------------------
@@ -749,7 +749,7 @@ void bz_xdg_surface_configure_toplevel(struct bz_surface *bzsurf)
 		);
 	}
 
-	// TODO-dl??: Set window capabilities..? (can be tested with foot)
+	// TODO-dl14: Set window capabilities..? (can be tested with foot)
 	// struct wl_array caps;
 	// wl_array_init(&caps);
 	// uint32_t *c1 = wl_array_add(&caps, sizeof(uint32_t));
@@ -978,7 +978,7 @@ static void bz_xdg_toplevel_set_parent(
 	struct wl_resource *parent
 ) {
 	bz_error(BZ_LOG_WL_XDG_SHELL, "xdg_toplevel.set_parent not implemented");
-	// TODO
+	// TODO-api
 }
 
 static void bz_xdg_toplevel_set_title(
@@ -1008,7 +1008,7 @@ static void bz_xdg_toplevel_show_window_menu(
 	int32_t y
 ) {
 	bz_error(BZ_LOG_WL_XDG_SHELL, "xdg_toplevel.show_window_menu not implemented");
-	// TODO
+	// TODO-api
 }
 
 static void bz_xdg_toplevel_move(
@@ -1018,7 +1018,7 @@ static void bz_xdg_toplevel_move(
 	uint32_t serial
 ) {
 	bz_error(BZ_LOG_WL_XDG_SHELL, "xdg_toplevel.move not implemented");
-	// TODO
+	// TODO-api
 }
 
 static void bz_xdg_toplevel_resize(
@@ -1029,7 +1029,7 @@ static void bz_xdg_toplevel_resize(
 	uint32_t edges
 ) {
 	bz_error(BZ_LOG_WL_XDG_SHELL, "xdg_toplevel.resize not implemented");
-	// TODO
+	// TODO-api
 }
 
 static void bz_xdg_toplevel_set_max_size(
@@ -1083,13 +1083,13 @@ static void bz_xdg_toplevel_set_min_size(
 static void bz_xdg_toplevel_set_maximized(struct wl_client *client, struct wl_resource *resource)
 {
 	bz_error(BZ_LOG_WL_XDG_SHELL, "xdg_toplevel.set_maximized not implemented");
-	// TODO
+	// TODO-api
 }
 
 static void bz_xdg_toplevel_unset_maximized(struct wl_client *client, struct wl_resource *resource)
 {
 	bz_error(BZ_LOG_WL_XDG_SHELL, "xdg_toplevel.unset_maximized not implemented");
-	// TODO
+	// TODO-api
 }
 
 static void bz_xdg_toplevel_set_fullscreen(
@@ -1098,19 +1098,19 @@ static void bz_xdg_toplevel_set_fullscreen(
 	struct wl_resource *output
 ) {
 	bz_error(BZ_LOG_WL_XDG_SHELL, "xdg_toplevel.set_fullscreen not implemented");
-	// TODO
+	// TODO-api
 }
 
 static void bz_xdg_toplevel_unset_fullscreen(struct wl_client *client, struct wl_resource *resource)
 {
 	bz_error(BZ_LOG_WL_XDG_SHELL, "xdg_toplevel.unset_fullscreen not implemented");
-	// TODO
+	// TODO-api
 }
 
 static void bz_xdg_toplevel_set_minimized(struct wl_client *client, struct wl_resource *resource)
 {
 	bz_error(BZ_LOG_WL_XDG_SHELL, "xdg_toplevel.set_minimized not implemented");
-	// TODO
+	// TODO-api
 }
 
 
@@ -1158,7 +1158,7 @@ static void bz_xdg_popup_grab(
 	uint32_t serial
 ) {
 	bz_error(BZ_LOG_WL_XDG_SHELL, "xdg_popup.grab() not implemented");
-	// TODO
+	// TODO-api
 }
 
 static void bz_xdg_popup_reposition(
@@ -1168,7 +1168,7 @@ static void bz_xdg_popup_reposition(
 	uint32_t token
 ) {
 	bz_error(BZ_LOG_WL_XDG_SHELL, "xdg_popup.reposition() not implemented");
-	// TODO
+	// TODO-api
 }
 
 // ---  Helpers  -----------------------------------------------------------------------------------

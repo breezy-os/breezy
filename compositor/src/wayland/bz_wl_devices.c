@@ -296,7 +296,7 @@ static void bz_seat_get_keyboard(
 static void bz_seat_get_touch(struct wl_client *client, struct wl_resource *resource, uint32_t id)
 {
 	bz_error(BZ_LOG_WL_DEVICES, "wl_seat.get_touch not implemented");
-	// TODO
+	// TODO-api
 }
 
 static void bz_seat_release(struct wl_client *client, struct wl_resource *resource)
@@ -440,7 +440,7 @@ void bz_keyboard_notify_enter(
 	struct wl_resource *surface
 ) {
 	struct wl_array keys;
-	wl_array_init(&keys); // TODO-dl??: Populate this properly
+	wl_array_init(&keys); // TODO-dl14: Populate this properly
 	wl_keyboard_send_enter(keyboard, enter_serial, surface, &keys);
 	wl_keyboard_send_modifiers(
 		keyboard,
@@ -509,8 +509,8 @@ const struct wl_output_interface bz_output_implementation = {
 
 static void bz_output_release(struct wl_client *client, struct wl_resource *resource) {
 	bz_error(BZ_LOG_WL_DEVICES, "wl_output.release not implemented");
-	// TODO
-	// TODO: Also clean up references inside window_mgmt
+	// TODO-api
+	// TODO-dl14: Also clean up output references inside window_mgmt
 }
 
 
@@ -548,7 +548,7 @@ static void bz_data_device_manager_create_data_source(
 	uint32_t id
 ) {
 	bz_error(BZ_LOG_WL_DEVICES, "wl_data_device_manager.create_data_source not implemented");
-	// TODO
+	// TODO-api
 }
 
 static void bz_data_device_manager_get_data_device(
@@ -636,7 +636,7 @@ static void bz_data_device_start_drag(
 	uint32_t serial
 ) {
 	bz_error(BZ_LOG_WL_DEVICES, "wl_data_device.start_drag not implemented");
-	// TODO
+	// TODO-api
 }
 
 static void bz_data_device_set_selection(
@@ -646,11 +646,11 @@ static void bz_data_device_set_selection(
 	uint32_t serial
 ) {
 	bz_error(BZ_LOG_WL_DEVICES, "wl_data_device.set_selection not implemented");
-	// TODO
+	// TODO-api
 }
 
 static void bz_data_device_release(struct wl_client *client, struct wl_resource *resource)
 {
 	bz_error(BZ_LOG_WL_DEVICES, "wl_data_device.release not implemented");
-	// TODO
+	// TODO-api
 }

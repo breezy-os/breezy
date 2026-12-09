@@ -766,7 +766,9 @@ static void bz_tile_move_section_across_workspaces(
 		source_surface->section = after_section;
 		bz_tile_redistribute_section(config, after_section, new_bounds, false);
 	} else {
-		// TODO-dl14: Shrink the after_section by half to avoid cascading shrinkage..?
+		// TODO: There's a cascading shrinkage "bug" here when moving between workspaces, but the
+		//   only way to fix it is by storing section sizes as relative values, not absolute, which
+		//   is going to impact quite a lot...
 		struct bz_section *new_section = bz_tile_create_new_window_section(original_bounds, source_surface);
 		struct bz_section *parent_section = after_section->parent == nullptr ? after_section : after_section->parent->section;
 		bz_tile_add_section_to_section(config, parent_section, new_section, after_section);
@@ -812,7 +814,7 @@ static void bz_tile_move_section_across_workspaces(
 	bz_list_free(moved_surfaces, nullptr);
 }
 
-// TODO-dl14: Delete this when reworking bz_list_filter method..?
+// TODO: Delete this when reworking bz_list_filter method..?
 static bool does_not_belong_to_surface(void *current, void *match_data)
 {
 	struct bz_surface *parent_surf = match_data;
@@ -1359,7 +1361,7 @@ void bz_window_display_window(
 	struct bz_window_mgmt *mgmt = &breezy->window_mgmt;
 
 	// Make sure it isn't already being displayed.
-	// TODO-dl??: This is called on basically every commit. Let's make it more efficient.
+	// TODO: This is called on basically every commit. Let's make it more efficient.
 	struct bz_active_output *output; bz_list_foreach(output, mgmt->active_outputs) {
 		struct bz_workspace *space; bz_list_foreach(space, output->workspaces) {
 			if (bz_list_contains(space->activable_surfaces, surface)) {

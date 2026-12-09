@@ -57,7 +57,7 @@ const struct wp_viewporter_interface bz_wp_viewporter_implementation = {
 static void bz_wp_viewporter_destroy(struct wl_client *client, struct wl_resource *resource)
 {
 	bz_error(BZ_LOG_WL_WP_VIEWPORTER, "wp_viewporter.destroy not implemented");
-	// TODO
+	// TODO-api
 }
 
 static void bz_wp_viewporter_get_viewport(

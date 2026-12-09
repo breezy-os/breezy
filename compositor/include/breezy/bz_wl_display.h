@@ -75,7 +75,7 @@ struct bz_surface_state {
 	struct bz_list *surface_damage;  // List of "struct bz_rect *"
 	struct bz_list *buffer_damage;   // List of "struct bz_rect *"
 
-	// TODO-dl??: Make use of opaque regions
+	// TODO: Make use of opaque regions
 	bool dirty_opaque_region;
 	struct bz_list *opaque_region;   // List of "struct bz_region_mutation *". Nullable. Surface-level coordinates.
 	bool dirty_input_region;

@@ -1739,7 +1739,7 @@ static struct bz_list *bz_apply_content_update(struct bz_content_update *cu)
 		}
 
 		// Since the buffer contents are saved on our OpenGL texture, release the buffer.
-		// TODO-dl??: This might need to be deferred for the DMA-BUF protocol..?
+		// TODO: This might need to be deferred for the DMA-BUF protocol..?
 		wl_buffer_send_release(surface->active_state->buffer);
 
 		// Since the surface was just mapped (and therefore displayed), let's focus the surface

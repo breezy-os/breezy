@@ -934,7 +934,7 @@ static void bz_gles_render_and_commit(void *data) {
 	glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 
 	glEnable(GL_BLEND);
-	// glDisable(GL_BLEND); // TODO-dl??: Disable blend for full-screen windows. (actually, skip composition for those.)
+	// glDisable(GL_BLEND); // TODO: Disable blend for full-screen windows. (actually, skip composition for those.)
 
 	// Schedule a new render if we have active animations. Comes before animation processing so the
 	//   screen doesn't get stuck displaying the final frame of the previous animation(s).
@@ -1067,7 +1067,7 @@ static void bz_gles_render_workspace(
 
 	struct bz_surface *main_surface; bz_list_foreach(main_surface, workspace->activable_surfaces) {
 		if (main_surface->role == BZ_SURF_ROLE_XDG_TOPLEVEL) {
-			bz_recompute_physical_position(main_surface, current_time); // TODO-dl13: Cache to optimize..? and/or put after commit?
+			bz_recompute_physical_position(main_surface, current_time); // TODO: Cache to optimize..? and/or put after commit?
 			bz_gles_render_surface(client_program, main_surface, breezy->user_config.tile_gap);
 		}
 	}
@@ -1333,7 +1333,7 @@ int bz_graphics_initialize(struct bz_breezy *breezy) {
 	}
 
 	// Open our DRM device / graphics card, and claim master
-	// TODO: Swap this out to choose a graphics device more intelligently with udev.
+	// TODO-dl14: Swap this out to choose a graphics device more intelligently with udev.
 	breezy->drm.device_id = bz_seat_open_device(breezy, "/dev/dri/card1", &breezy->drm.fd);
 	if (breezy->drm.fd < 0) {
 		bz_error(BZ_LOG_GRAPHICS, "Failed to open DRM device.");
