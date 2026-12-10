@@ -36,8 +36,12 @@ static void bz_zxdg_output_v1_destroy(struct wl_client *client, struct wl_resour
 // -------------------------------------------------------------------------------------------------
 
 /** Gets executed whenever a client binds to xdg_output. */
-void bz_zxdg_output_manager_v1_constructor(struct wl_client *client, void *data, uint32_t version, uint32_t id)
-{
+void bz_zxdg_output_manager_v1_constructor(
+	struct wl_client *client,
+	void * /*data*/,
+	uint32_t version,
+	uint32_t id
+) {
 	bz_debug(BZ_LOG_WL_XDG_OUTPUT, "Binding a client to xdg_output with version %d.", version);
 
 	struct wl_resource *res = wl_resource_create(client, &zxdg_output_manager_v1_interface, version, id);
@@ -55,11 +59,10 @@ const struct zxdg_output_manager_v1_interface bz_zxdg_output_manager_v1_implemen
 };
 
 static void bz_zxdg_output_manager_v1_destroy(
-	struct wl_client *client,
+	struct wl_client * /*client*/,
 	struct wl_resource *resource
 ) {
-	bz_error(BZ_LOG_WL_XDG_OUTPUT, "xdg_output_manager.destroy not implemented");
-	// TODO-api
+	wl_resource_destroy(resource);
 }
 
 static void bz_zxdg_output_manager_v1_get_xdg_output(
@@ -118,7 +121,7 @@ const struct zxdg_output_v1_interface bz_zxdg_output_v1_implementation = {
 };
 
 static void bz_zxdg_output_v1_destroy(
-	struct wl_client *client,
+	struct wl_client * /*client*/,
 	struct wl_resource *resource
 ) {
 	wl_resource_destroy(resource);

@@ -1,14 +1,11 @@
 #define _POSIX_C_SOURCE 200809L // NOLINT
 
-// This should only be done once, and it loads our stb_image functionality
-#define STB_IMAGE_IMPLEMENTATION
-#include "stb/stb_image.h"
-
 #include "breezy/bz_breezy.h"
 
 #include <signal.h>
 #include <stdlib.h>
 #include <time.h>
+#include <sys/random.h>
 
 #include <wayland-server.h>
 
@@ -26,7 +23,12 @@ int main(void)
 {
 	int retval = 0;
 
-	srand(time(NULL));
+	unsigned int seed;
+	if (getrandom(&seed, sizeof seed, 0) != sizeof seed) {
+		(void) fprintf(stderr, "Failed to seed random number generator.\n");
+		return -1;
+	}
+	srand(seed);
 
 	// Set up our logger
 	bz_log_initialize(BZ_LOG_INFO);
@@ -42,7 +44,7 @@ int main(void)
 	breezy.wayland.clients = bz_list_create();
 	if (breezy.input.device_lookup == nullptr) {
 		bz_error(BZ_LOG_MAIN, "Failed to initialize device lookup list.");
-		return -1; // If we're already failing to malloc this early, let's just exit.
+		return -2; // If we're already failing to malloc this early, let's just exit.
 	}
 
 	// Load the user's configuration

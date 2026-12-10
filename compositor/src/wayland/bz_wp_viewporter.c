@@ -36,7 +36,7 @@ static void bz_wp_viewport_set_destination(struct wl_client *client, struct wl_r
 // -------------------------------------------------------------------------------------------------
 
 /** Gets executed whenever a client binds to wp_viewporter. */
-void bz_wp_viewporter_constructor(struct wl_client *client, void *data, uint32_t version, uint32_t id)
+void bz_wp_viewporter_constructor(struct wl_client *client, void * /*data*/, uint32_t version, uint32_t id)
 {
 	bz_debug(BZ_LOG_WL_WP_VIEWPORTER, "Binding a client to wp_viewporter with version %d.", version);
 
@@ -54,10 +54,9 @@ const struct wp_viewporter_interface bz_wp_viewporter_implementation = {
 	.get_viewport = bz_wp_viewporter_get_viewport,
 };
 
-static void bz_wp_viewporter_destroy(struct wl_client *client, struct wl_resource *resource)
+static void bz_wp_viewporter_destroy(struct wl_client * /*client*/, struct wl_resource *resource)
 {
-	bz_error(BZ_LOG_WL_WP_VIEWPORTER, "wp_viewporter.destroy not implemented");
-	// TODO-api
+	wl_resource_destroy(resource);
 }
 
 static void bz_wp_viewporter_get_viewport(
@@ -148,7 +147,7 @@ const struct wp_viewport_interface bz_wp_viewport_implementation = {
 	.set_destination = bz_wp_viewport_set_destination,
 };
 
-static void bz_wp_viewport_destroy(struct wl_client *client, struct wl_resource *resource)
+static void bz_wp_viewport_destroy(struct wl_client * /*client*/, struct wl_resource *resource)
 {
 	wl_resource_destroy(resource);
 }
@@ -211,7 +210,7 @@ static void bz_wp_viewport_set_source(
 }
 
 static void bz_wp_viewport_set_destination(
-	struct wl_client *client,
+	struct wl_client * /*client*/,
 	struct wl_resource *resource,
 	int32_t width,
 	int32_t height

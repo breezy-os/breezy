@@ -4,7 +4,6 @@
 #include <fractional-scale-v1-server-protocol.h>
 #include <stdint.h>
 #include <stdlib.h>
-#include <string.h>
 
 #include <wayland-server.h>
 #include <xdg-shell-server-protocol.h>
@@ -36,7 +35,7 @@ static void bz_compositor_create_region(struct wl_client *client, struct wl_reso
 // Helpers
 static struct bz_surface_state *bz_init_surface_state(void);
 static void bz_free_surface_state(struct bz_surface_state *state);
-static void bz_on_buffer_destroy(struct wl_listener *listener, void * /*data*/);
+static void bz_on_buffer_destroy(struct wl_listener *listener, void *data);
 
 // -- wl_subcompositor --
 
@@ -107,7 +106,7 @@ static bool bz_subsurface_state_matches(void *list_item, void *match_data);
 // -------------------------------------------------------------------------------------------------
 
 /** Gets executed whenever a client binds to wl_compositor. */
-void bz_compositor_constructor(struct wl_client *client, void *data, uint32_t version, uint32_t id)
+void bz_compositor_constructor(struct wl_client *client, void * /*data*/, uint32_t version, uint32_t id)
 {
 	bz_debug(BZ_LOG_WL_DISPLAY, "Binding a client to wl_compositor with version %d.", version);
 
@@ -389,7 +388,7 @@ static void bz_on_buffer_destroy(struct wl_listener *listener, void * /*data*/)
 // -------------------------------------------------------------------------------------------------
 
 /** Gets executed whenever a client binds to wl_subcompositor. */
-void bz_subcompositor_constructor(struct wl_client *client, void *data, uint32_t version, uint32_t id)
+void bz_subcompositor_constructor(struct wl_client *client, void * /*data*/, uint32_t version, uint32_t id)
 {
 	bz_debug(BZ_LOG_WL_DISPLAY, "Binding a client to wl_subcompositor with version %d.", version);
 
@@ -407,7 +406,7 @@ const struct wl_subcompositor_interface bz_subcompositor_implementation = {
 	.get_subsurface = bz_subcompositor_get_subsurface,
 };
 
-static void bz_subcompositor_destroy(struct wl_client *client, struct wl_resource *resource)
+static void bz_subcompositor_destroy(struct wl_client * /*client*/, struct wl_resource *resource)
 {
 	wl_resource_destroy(resource);
 }
@@ -526,7 +525,7 @@ const struct wl_region_interface bz_region_implementation = {
 	.subtract = bz_region_subtract,
 };
 
-static void bz_region_destroy(struct wl_client *client, struct wl_resource *resource)
+static void bz_region_destroy(struct wl_client * /*client*/, struct wl_resource *resource)
 {
 	wl_resource_destroy(resource);
 }
@@ -738,7 +737,7 @@ const struct wl_surface_interface bz_surface_implementation = {
 	.offset = bz_surface_offset,
 };
 
-static void bz_surface_destroy(struct wl_client *client, struct wl_resource *resource)
+static void bz_surface_destroy(struct wl_client * /*client*/, struct wl_resource *resource)
 {
 	struct bz_surface *surface_data = wl_resource_get_user_data(resource);
 
@@ -758,7 +757,7 @@ static void bz_surface_destroy(struct wl_client *client, struct wl_resource *res
 }
 
 static void bz_surface_attach(
-	struct wl_client *client,
+	struct wl_client * /*client*/,
 	struct wl_resource *resource,
 	struct wl_resource *buffer,
 	int32_t x,
@@ -809,7 +808,7 @@ static void bz_surface_attach(
 }
 
 static void bz_surface_damage(
-	struct wl_client *client,
+	struct wl_client * /*client*/,
 	struct wl_resource *resource,
 	int32_t x,
 	int32_t y,
@@ -865,7 +864,7 @@ static void bz_surface_frame(
 }
 
 static void bz_surface_set_opaque_region(
-	struct wl_client *client,
+	struct wl_client * /*client*/,
 	struct wl_resource *resource,
 	struct wl_resource *region
 ) {
@@ -896,7 +895,7 @@ static void bz_surface_set_opaque_region(
 }
 
 static void bz_surface_set_input_region(
-	struct wl_client *client,
+	struct wl_client * /*client*/,
 	struct wl_resource *resource,
 	struct wl_resource *region
 ) {
@@ -1104,7 +1103,7 @@ static void bz_surface_commit(struct wl_client *client, struct wl_resource *reso
 }
 
 static void bz_surface_set_buffer_transform(
-	struct wl_client *client,
+	struct wl_client * /*client*/,
 	struct wl_resource *resource,
 	int32_t transform
 ) {
@@ -1121,7 +1120,7 @@ static void bz_surface_set_buffer_transform(
 }
 
 static void bz_surface_set_buffer_scale(
-	struct wl_client *client,
+	struct wl_client * /*client*/,
 	struct wl_resource *resource,
 	int32_t scale
 ) {
@@ -1137,7 +1136,7 @@ static void bz_surface_set_buffer_scale(
 }
 
 static void bz_surface_damage_buffer(
-	struct wl_client *client,
+	struct wl_client * /*client*/,
 	struct wl_resource *resource,
 	int32_t x,
 	int32_t y,
@@ -1165,7 +1164,7 @@ static void bz_surface_damage_buffer(
 }
 
 static void bz_surface_offset(
-	struct wl_client *client,
+	struct wl_client * /*client*/,
 	struct wl_resource *resource,
 	int32_t x,
 	int32_t y
@@ -1862,13 +1861,13 @@ const struct wl_subsurface_interface bz_subsurface_implementation = {
 
 const struct wl_subsurface_interface bz_subsurface_implementation;
 
-static void bz_subsurface_destroy(struct wl_client *client, struct wl_resource *resource)
+static void bz_subsurface_destroy(struct wl_client * /*client*/, struct wl_resource *resource)
 {
 	wl_resource_destroy(resource);
 }
 
 static void bz_subsurface_set_position(
-	struct wl_client *client,
+	struct wl_client * /*client*/,
 	struct wl_resource *resource,
 	int32_t x,
 	int32_t y
@@ -1888,7 +1887,7 @@ static void bz_subsurface_set_position(
 }
 
 static void bz_subsurface_place_above(
-	struct wl_client *client,
+	struct wl_client * /*client*/,
 	struct wl_resource *resource,
 	struct wl_resource *sibling
 ) {
@@ -1928,7 +1927,7 @@ static void bz_subsurface_place_above(
 }
 
 static void bz_subsurface_place_below(
-	struct wl_client *client,
+	struct wl_client * /*client*/,
 	struct wl_resource *resource,
 	struct wl_resource *sibling
 ) {
@@ -1975,7 +1974,7 @@ static void bz_subsurface_place_below(
 		bz_error(BZ_LOG_WL_DISPLAY, "Failed to place subsurface below sibling.");
 }
 
-static void bz_subsurface_set_sync(struct wl_client *client, struct wl_resource *resource)
+static void bz_subsurface_set_sync(struct wl_client * /*client*/, struct wl_resource *resource)
 {
 	struct bz_subsurface *subsurface_data = wl_resource_get_user_data(resource);
 
@@ -1987,7 +1986,7 @@ static void bz_subsurface_set_sync(struct wl_client *client, struct wl_resource 
 	subsurface_data->is_sync = true;
 }
 
-static void bz_subsurface_set_desync(struct wl_client *client, struct wl_resource *resource)
+static void bz_subsurface_set_desync(struct wl_client * /*client*/, struct wl_resource *resource)
 {
 	struct bz_subsurface *subsurface_data = wl_resource_get_user_data(resource);
 

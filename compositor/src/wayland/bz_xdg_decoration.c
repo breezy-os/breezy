@@ -38,7 +38,7 @@ static void bz_zxdg_toplevel_decoration_v1_unset_mode(struct wl_client *client, 
 // -------------------------------------------------------------------------------------------------
 
 /** Gets executed whenever a client binds to xdg_decoration_manager. */
-void bz_zxdg_decoration_manager_v1_constructor(struct wl_client *client, void *data, uint32_t version, uint32_t id)
+void bz_zxdg_decoration_manager_v1_constructor(struct wl_client *client, void * /*data*/, uint32_t version, uint32_t id)
 {
 	bz_debug(BZ_LOG_WL_XDG_DECORATION, "Binding a client to xdg_decoration with version %d.", version);
 
@@ -57,7 +57,7 @@ const struct zxdg_decoration_manager_v1_interface bz_zxdg_decoration_manager_v1_
 };
 
 static void bz_zxdg_decoration_manager_v1_destroy(
-	struct wl_client *client,
+	struct wl_client * /*client*/,
 	struct wl_resource *resource
 ) {
 	wl_resource_destroy(resource);
@@ -167,7 +167,7 @@ static void bz_zxdg_toplevel_decoration_v1_destroy(
 }
 
 static void bz_zxdg_toplevel_decoration_v1_set_mode(
-	struct wl_client *client,
+	struct wl_client * /*client*/,
 	struct wl_resource *resource,
 	uint32_t mode
 ) {
@@ -183,7 +183,7 @@ static void bz_zxdg_toplevel_decoration_v1_set_mode(
 }
 
 static void bz_zxdg_toplevel_decoration_v1_unset_mode(
-	struct wl_client *client,
+	struct wl_client * /*client*/,
 	struct wl_resource *resource
 ) {
 	struct bz_xdg_toplevel_decoration *decoration = wl_resource_get_user_data(resource);

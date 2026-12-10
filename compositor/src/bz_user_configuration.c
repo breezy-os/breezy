@@ -9,7 +9,7 @@
 #include <strings.h>
 #include <unistd.h>
 
-#include "stb/stb_image.h"
+#include "stb_image.h"
 
 #include "breezy/bz_breezy.h"
 #include "breezy/bz_logger.h"

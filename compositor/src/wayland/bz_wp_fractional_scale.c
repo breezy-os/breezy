@@ -34,7 +34,7 @@ static void bz_wp_fractional_scale_v1_destroy(struct wl_client *client, struct w
 // -------------------------------------------------------------------------------------------------
 
 /** Gets executed whenever a client binds to wp_fractional_scale_manager. */
-void bz_wp_fractional_scale_manager_v1_constructor(struct wl_client *client, void *data, uint32_t version, uint32_t id)
+void bz_wp_fractional_scale_manager_v1_constructor(struct wl_client *client, void * /*data*/, uint32_t version, uint32_t id)
 {
 	bz_debug(BZ_LOG_WL_WP_FRACTIONAL_SCALE,
 		"Binding a client to wp_fractional_scale_manager_v1 with version %d.",
@@ -54,10 +54,9 @@ const struct wp_fractional_scale_manager_v1_interface bz_wp_fractional_scale_man
 	.get_fractional_scale = bz_wp_fractional_scale_manager_v1_get_fractional_scale,
 };
 
-static void bz_wp_fractional_scale_manager_v1_destroy(struct wl_client *client, struct wl_resource *resource)
+static void bz_wp_fractional_scale_manager_v1_destroy(struct wl_client * /*client*/, struct wl_resource *resource)
 {
-	bz_error(BZ_LOG_WL_WP_FRACTIONAL_SCALE, "wp_fractional_scale_manager_v1.destroy not implemented");
-	// TODO-api
+	wl_resource_destroy(resource);
 }
 
 static void bz_wp_fractional_scale_manager_v1_get_fractional_scale(
@@ -138,7 +137,7 @@ const struct wp_fractional_scale_v1_interface bz_wp_fractional_scale_v1_implemen
 };
 
 static void bz_wp_fractional_scale_v1_destroy(
-	struct wl_client *client,
+	struct wl_client * /*client*/,
 	struct wl_resource *resource
 ) {
 	wl_resource_destroy(resource);

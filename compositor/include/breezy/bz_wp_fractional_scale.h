@@ -8,8 +8,6 @@
 
 // -- wp_fractional_scale_manager --
 
-#define BZ_WP_FRACTIONAL_SCALE_MANAGER_VERSION 1
-
 void bz_wp_fractional_scale_manager_v1_constructor(struct wl_client *client, void *data, uint32_t version, uint32_t id);
 
 

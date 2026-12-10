@@ -14,14 +14,15 @@
 
 // -- xdg_wm_base --
 
-#define BZ_XDG_WM_BASE_VERSION 7
-
 void bz_xdg_wm_base_constructor(struct wl_client *client, void *data, uint32_t version, uint32_t id);
+
+struct bz_xdg_wm_base {
+	struct wl_resource *resource;
+	uint32_t surface_count;
+};
 
 
 // -- xdg_positioner --
-
-#define BZ_XDG_POSITIONER_VERSION 7
 
 struct bz_xdg_positioner {
 	struct wl_resource *resource;
@@ -35,8 +36,6 @@ struct bz_xdg_positioner {
 
 
 // -- xdg_surface --
-
-#define BZ_XDG_SURFACE_VERSION 7
 
 enum bz_xdg_surface_type {
 	BZ_XDG_SURF_TOPLEVEL,
@@ -63,6 +62,7 @@ struct bz_xdg_surface_configure {
 struct bz_xdg_surface {
 	struct wl_resource *resource;
 	struct bz_surface *wlsurface;
+	struct bz_xdg_wm_base *global;
 
 	// Configure event tracking
 	struct bz_list *pending_configures; // List of "struct bz_xdg_surface_configure *"
@@ -77,8 +77,6 @@ void bz_xdg_surface_configure_popup(struct bz_surface *bzsurf);
 
 // -- xdg_toplevel --
 
-#define BZ_XDG_TOPLEVEL_VERSION 7
-
 struct bz_xdg_toplevel {
 	struct wl_resource *resource;
 	struct bz_xdg_surface *xdgsurface;
@@ -86,8 +84,8 @@ struct bz_xdg_toplevel {
 
 	struct bz_workspace *workspace;
 
-	char *title;
-	char *app_id;
+	const char *title;
+	const char *app_id;
 	struct bz_xdg_toplevel_decoration *decoration;
 };
 
@@ -95,8 +93,6 @@ void bz_xdg_toplevel_dtor(struct wl_resource *data);
 
 
 // -- xdg_popup --
-
-#define BZ_XDG_POPUP_VERSION 7
 
 struct bz_xdg_popup {
 	struct wl_resource *resource;

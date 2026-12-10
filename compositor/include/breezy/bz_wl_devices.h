@@ -9,7 +9,6 @@
 #include "breezy/bz_breezy.h"
 
 // -- wl_seat --
-#define BZ_SEAT_VERSION 9
 void bz_seat_constructor(struct wl_client *client, void *data, uint32_t version, uint32_t id);
 void bz_seat_dtor(struct wl_resource *data);
 struct bz_wl_seat {
@@ -20,7 +19,6 @@ struct bz_wl_seat {
 };
 
 // -- wl_pointer --
-#define BZ_POINTER_VERSION 9 // TODO: version 11 exists - upgrade?
 void bz_pointer_dtor(struct wl_resource *data);
 struct bz_cursor {
 	struct bz_surface *surface;
@@ -28,12 +26,10 @@ struct bz_cursor {
 };
 
 // -- wl_keyboard --
-#define BZ_KEYBOARD_VERSION 9
 void bz_keyboard_dtor(struct wl_resource *data);
 void bz_keyboard_notify_enter(uint32_t enter_serial, uint32_t modifiers_serial, struct xkb_state *xkbstate, struct wl_resource *keyboard, struct wl_resource *surface);
 
 // -- wl_output --
-#define BZ_OUTPUT_VERSION 4
 void bz_output_constructor(struct wl_client *client, void *data, uint32_t version, uint32_t id);
 
 struct bz_output {
@@ -55,11 +51,9 @@ struct bz_output {
 };
 
 // -- wl_data_device_manager --
-#define BZ_DATA_DEVICE_MANAGER_VERSION 3 // TODO: version 4 exists - upgrade?
 void bz_data_device_manager_constructor(struct wl_client *client, void *data, uint32_t version, uint32_t id);
 
 // -- wl_data_device --
-#define BZ_DATA_DEVICE_VERSION 3 // TODO: version 4 exists - upgrade?
 struct bz_data_device {
 	struct wl_resource *resource; // The "wl_data_device"
 	struct bz_wl_seat *seat;

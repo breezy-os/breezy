@@ -87,7 +87,7 @@ void bz_seat_dtor(struct wl_resource *data)
 }
 
 /** Gets executed whenever a client binds to wl_seat. */
-void bz_seat_constructor(struct wl_client *client, void *data, uint32_t version, uint32_t id)
+void bz_seat_constructor(struct wl_client *client, void * /*data*/, uint32_t version, uint32_t id)
 {
 	bz_debug(BZ_LOG_WL_DEVICES, "Binding a client to wl_seat with version %d.", version);
 
@@ -299,7 +299,7 @@ static void bz_seat_get_touch(struct wl_client *client, struct wl_resource *reso
 	// TODO-api
 }
 
-static void bz_seat_release(struct wl_client *client, struct wl_resource *resource)
+static void bz_seat_release(struct wl_client * /*client*/, struct wl_resource *resource)
 {
 	wl_resource_destroy(resource);
 }
@@ -400,7 +400,7 @@ static void bz_pointer_set_cursor(
 		bz_error(BZ_LOG_WL_DEVICES, "Failed to execute 'pointer::set_cursor'.");
 }
 
-static void bz_pointer_release(struct wl_client *client, struct wl_resource *resource)
+static void bz_pointer_release(struct wl_client * /*client*/, struct wl_resource *resource)
 {
 	wl_resource_destroy(resource);
 }
@@ -427,7 +427,7 @@ const struct wl_keyboard_interface bz_keyboard_implementation = {
 	.release = bz_keyboard_release,
 };
 
-static void bz_keyboard_release(struct wl_client *client, struct wl_resource *resource)
+static void bz_keyboard_release(struct wl_client * /*client*/, struct wl_resource *resource)
 {
 	wl_resource_destroy(resource);
 }
@@ -519,7 +519,7 @@ static void bz_output_release(struct wl_client *client, struct wl_resource *reso
 // -------------------------------------------------------------------------------------------------
 
 /** Gets executed whenever a client binds to wl_data_device_manager. */
-void bz_data_device_manager_constructor(struct wl_client *client, void *data, uint32_t version, uint32_t id)
+void bz_data_device_manager_constructor(struct wl_client *client, void * /*data*/, uint32_t version, uint32_t id)
 {
 	bz_debug(BZ_LOG_WL_DEVICES, "Binding a client to wl_data_device_manager with version %d.", version);
 

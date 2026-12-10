@@ -13,21 +13,15 @@
 
 // -- wl_compositor --
 
-#define BZ_COMPOSITOR_VERSION 6 // TODO: Latest is 7
-
 void bz_compositor_constructor(struct wl_client *client, void *data, uint32_t version, uint32_t id);
 
 
 // -- wl_subcompositor --
 
-#define BZ_SUBCOMPOSITOR_VERSION 1
-
 void bz_subcompositor_constructor(struct wl_client *client, void *data, uint32_t version, uint32_t id);
 
 
 // -- wl_region --
-
-#define BZ_REGION_VERSION 6
 
 struct bz_region {
 	struct wl_resource *resource;
@@ -48,8 +42,6 @@ bool bz_region_contain_point(struct bz_rect *bounds, struct bz_list *mutations, 
 
 
 // -- wl_surface --
-
-#define BZ_SURFACE_VERSION 6 // TODO: latest is 7
 
 enum bz_surface_role {
 	BZ_SURF_ROLE_NONE,
@@ -152,8 +144,6 @@ struct bz_surface *bz_get_root_surface(struct bz_surface *surface);
 
 
 // -- wl_subsurface --
-
-#define BZ_SUBSURFACE_VERSION 1
 
 struct bz_subsurface {
 	struct wl_resource *resource;

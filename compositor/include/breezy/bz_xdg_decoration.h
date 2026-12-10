@@ -10,8 +10,6 @@
 
 // -- zxdg_decoration_manager_v1 --
 
-#define BZ_ZXDG_DECORATION_MANAGER_V1_VERSION 2
-
 void bz_zxdg_decoration_manager_v1_constructor(struct wl_client *client, void *data, uint32_t version, uint32_t id);
 
 
