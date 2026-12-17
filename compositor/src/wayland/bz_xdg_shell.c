@@ -13,7 +13,9 @@
 #include "breezy/bz_wl_display.h"
 #include "breezy/bz_xdg_shell.h"
 
+#include "breezy/bz_animation.h"
 #include "breezy/bz_window_management.h"
+#include "breezy/bz_xdg_decoration.h"
 
 
 // =================================================================================================
@@ -22,6 +24,7 @@
 
 // -- xdg_wm_base --
 
+void bz_xdg_wm_base_dtor(struct wl_resource *data);
 const struct xdg_wm_base_interface bz_xdg_wm_base_implementation;
 static void bz_xdg_wm_base_destroy(struct wl_client *client, struct wl_resource *resource);
 static void bz_xdg_wm_base_create_positioner(struct wl_client *client, struct wl_resource *resource, uint32_t id);
@@ -57,6 +60,7 @@ static void bz_xdg_surface_set_window_geometry(struct wl_client *client, struct 
 static void bz_xdg_surface_ack_configure(struct wl_client *client, struct wl_resource *resource, uint32_t serial);
 // Helpers
 void bz_xdg_surface_initial_configure(struct bz_surface *bzsurf);
+static void bz_xdg_surface_add_toplevel_state(struct wl_array *states, enum xdg_toplevel_state state);
 void bz_xdg_surface_configure_toplevel(struct bz_surface *bzsurf);
 void bz_xdg_surface_configure_popup(struct bz_surface *bzsurf);
 static struct bz_rect *bz_calculate_popup_position(struct bz_xdg_positioner *positioner);
@@ -98,18 +102,36 @@ struct bz_surface *bz_popup_get_associated_toplevel(struct bz_surface *surface);
 //  xdg_wm_base
 // -------------------------------------------------------------------------------------------------
 
+void bz_xdg_wm_base_dtor(struct wl_resource *resource)
+{
+	struct bz_xdg_wm_base *res_data = wl_resource_get_user_data(resource);
+	free(res_data);
+}
+
 /** Gets executed whenever a client binds to xdg_wm_base. */
-void bz_xdg_wm_base_constructor(struct wl_client *client, void *data, uint32_t version, uint32_t id)
+void bz_xdg_wm_base_constructor(struct wl_client *client, void * /*data*/, uint32_t version, uint32_t id)
 {
 	bz_debug(BZ_LOG_WL_XDG_SHELL, "Binding a client to xdg_wm_base with version %d.", version);
+
+	struct bz_xdg_wm_base *res_data = calloc(1, sizeof(*res_data));
+	if (res_data == nullptr) {
+		wl_client_post_no_memory(client);
+		goto res_data_malloc_failed;
+	}
 
 	struct wl_resource *res = wl_resource_create(client, &xdg_wm_base_interface, version, id);
 	if (res == nullptr) {
 		wl_client_post_no_memory(client);
-		return;
+		goto res_malloc_failed;
 	}
 
-	wl_resource_set_implementation(res, &bz_xdg_wm_base_implementation, nullptr, nullptr);
+	wl_resource_set_implementation(res, &bz_xdg_wm_base_implementation, res_data, bz_xdg_wm_base_dtor);
+	return;
+
+	res_malloc_failed:
+		free(res_data);
+	res_data_malloc_failed:
+		bz_error(BZ_LOG_WL_XDG_SHELL, "Failed to construct an xdg_wm_base object.");
 }
 
 const struct xdg_wm_base_interface bz_xdg_wm_base_implementation = {
@@ -119,10 +141,20 @@ const struct xdg_wm_base_interface bz_xdg_wm_base_implementation = {
 	.pong = bz_xdg_wm_base_pong,
 };
 
-static void bz_xdg_wm_base_destroy(struct wl_client *client, struct wl_resource *resource)
+static void bz_xdg_wm_base_destroy(struct wl_client * /*client*/, struct wl_resource *resource)
 {
-	bz_error(BZ_LOG_WL_XDG_SHELL, "xdg_wm_base.destroy not implemented");
-	// TODO
+	struct bz_xdg_wm_base *res_data = wl_resource_get_user_data(resource);
+
+	// TODO-test: Test this scenario.
+	// "Destroying a bound xdg_wm_base object while there are surfaces still alive created by this
+	//   xdg_wm_base object instance is illegal and will result in a defunct_surfaces error."
+	if (res_data->surface_count > 0) {
+		wl_resource_post_error(resource, XDG_WM_BASE_ERROR_DEFUNCT_SURFACES,
+			"Surfaces created by this xdg_wm_base still exist.");
+		return;
+	}
+
+	wl_resource_destroy(resource);
 }
 
 static void bz_xdg_wm_base_create_positioner(
@@ -207,11 +239,14 @@ static void bz_xdg_wm_base_get_xdg_surface(
 	);
 
 	// Populate the surface's user data
+	struct bz_xdg_wm_base *global = wl_resource_get_user_data(resource);
 	xdgsurface->resource = res;
 	xdgsurface->wlsurface = bzsurf;
+	xdgsurface->global = global;
 	xdgsurface->pending_configures = bz_list_create();
 	// ...and add our back-references.
 	bzsurf->xdgsurface = xdgsurface;
+	global->surface_count++;
 
 	// Everything succeeded!
 	return;
@@ -229,7 +264,7 @@ static void bz_xdg_wm_base_pong(
 	uint32_t serial
 ) {
 	bz_error(BZ_LOG_WL_XDG_SHELL, "xdg_wm_base.pong not implemented");
-	// TODO
+	// TODO-api
 }
 
 
@@ -255,13 +290,13 @@ const struct xdg_positioner_interface bz_xdg_positioner_implementation = {
 	.set_parent_configure = bz_xdg_positioner_set_parent_configure
 };
 
-static void bz_xdg_positioner_destroy(struct wl_client *client, struct wl_resource *resource)
+static void bz_xdg_positioner_destroy(struct wl_client * /*client*/, struct wl_resource *resource)
 {
 	wl_resource_destroy(resource);
 }
 
 static void bz_xdg_positioner_set_size(
-	struct wl_client *client,
+	struct wl_client * /*client*/,
 	struct wl_resource *resource,
 	int32_t width,
 	int32_t height
@@ -284,7 +319,7 @@ static void bz_xdg_positioner_set_size(
 }
 
 static void bz_xdg_positioner_set_anchor_rect(
-	struct wl_client *client,
+	struct wl_client * /*client*/,
 	struct wl_resource *resource,
 	int32_t x,
 	int32_t y,
@@ -311,7 +346,7 @@ static void bz_xdg_positioner_set_anchor_rect(
 }
 
 static void bz_xdg_positioner_set_anchor(
-	struct wl_client *client,
+	struct wl_client * /*client*/,
 	struct wl_resource *resource,
 	uint32_t anchor
 ) {
@@ -328,7 +363,7 @@ static void bz_xdg_positioner_set_anchor(
 }
 
 static void bz_xdg_positioner_set_gravity(
-	struct wl_client *client,
+	struct wl_client * /*client*/,
 	struct wl_resource *resource,
 	uint32_t gravity
 ) {
@@ -350,11 +385,11 @@ static void bz_xdg_positioner_set_constraint_adjustment(
 	uint32_t constraint_adjustment
 ) {
 	bz_error(BZ_LOG_WL_XDG_SHELL, "xdg_positioner.set_constraint_adjustment() not implemented.");
-	// TODO
+	// TODO-api
 }
 
 static void bz_xdg_positioner_set_offset(
-	struct wl_client *client,
+	struct wl_client * /*client*/,
 	struct wl_resource *resource,
 	int32_t x,
 	int32_t y
@@ -372,7 +407,7 @@ static void bz_xdg_positioner_set_reactive(
 	struct wl_resource *resource
 ) {
 	bz_error(BZ_LOG_WL_XDG_SHELL, "xdg_positioner.set_reactive() not implemented.");
-	// TODO
+	// TODO-api
 }
 
 static void bz_xdg_positioner_set_parent_size(
@@ -382,7 +417,7 @@ static void bz_xdg_positioner_set_parent_size(
 	int32_t parent_height
 ) {
 	bz_error(BZ_LOG_WL_XDG_SHELL, "xdg_positioner.set_parent_size() not implemented.");
-	// TODO
+	// TODO-api
 }
 
 static void bz_xdg_positioner_set_parent_configure(
@@ -391,7 +426,7 @@ static void bz_xdg_positioner_set_parent_configure(
 	uint32_t serial
 ) {
 	bz_error(BZ_LOG_WL_XDG_SHELL, "xdg_positioner.set_parent_configure() not implemented.");
-	// TODO
+	// TODO-api
 }
 
 // ---  Helpers  -----------------------------------------------------------------------------------
@@ -438,6 +473,12 @@ void bz_xdg_surface_dtor(struct wl_resource *data)
 {
 	struct bz_xdg_surface *xdgsurf = wl_resource_get_user_data(data);
 
+	// Decrement the resource count on this object's global
+	struct bz_xdg_wm_base *global = xdgsurf->global;
+	if (global != nullptr) {
+		global->surface_count--;
+	}
+
 	// If the surface dtor was called first, then the wl_surface's reference to this was already severed.
 	if (xdgsurf->wlsurface != nullptr) {
 		xdgsurf->wlsurface->xdgsurface = nullptr;
@@ -457,7 +498,7 @@ const struct xdg_surface_interface bz_xdg_surface_implementation = {
 	.ack_configure = bz_xdg_surface_ack_configure,
 };
 
-static void bz_xdg_surface_destroy(struct wl_client *client, struct wl_resource *resource)
+static void bz_xdg_surface_destroy(struct wl_client * /*client*/, struct wl_resource *resource)
 {
 	struct bz_xdg_surface *xdg_surface_data = wl_resource_get_user_data(resource);
 	struct bz_surface *surface_data = xdg_surface_data->wlsurface;
@@ -613,7 +654,7 @@ static void bz_xdg_surface_get_popup(
 }
 
 static void bz_xdg_surface_set_window_geometry(
-	struct wl_client *client,
+	struct wl_client * /*client*/,
 	struct wl_resource *resource,
 	int32_t x,
 	int32_t y,
@@ -641,7 +682,7 @@ static void bz_xdg_surface_set_window_geometry(
 }
 
 static void bz_xdg_surface_ack_configure(
-	struct wl_client *client,
+	struct wl_client * /*client*/,
 	struct wl_resource *resource,
 	uint32_t serial
 ) {
@@ -662,14 +703,17 @@ static void bz_xdg_surface_ack_configure(
 	}
 
 	// Update our last ack'd configure
-	if (xdgsurf->last_acked_configure != nullptr) {
-		free(xdgsurf->last_acked_configure);
-	}
+	bz_free_xdg_surface_configure(xdgsurf->last_acked_configure);
 	xdgsurf->last_acked_configure = configevt;
 
 	// Remove any pending configure events that are older than the provided one.
 	bz_list_remove(pending_configs, configevt, nullptr); // Remove current one first to avoid "free"
-	const int removed_items = bz_list_filter(pending_configs, &serial, bz_serial_is_newer, free);
+	const int removed_items = bz_list_filter(
+		pending_configs,
+		&serial,
+		bz_serial_is_newer,
+		bz_free_xdg_surface_configure
+	);
 	if (removed_items > 0) {
 		bz_info(BZ_LOG_WL_XDG_SHELL, "Removed %d outdated configure events.", removed_items);
 	}
@@ -684,6 +728,12 @@ void bz_xdg_surface_initial_configure(struct bz_surface *bzsurf)
 	} else if (bzsurf->role == BZ_SURF_ROLE_XDG_POPUP) {
 		bz_xdg_surface_configure_popup(bzsurf);
 	}
+}
+
+static void bz_xdg_surface_add_toplevel_state(struct wl_array *states, enum xdg_toplevel_state state)
+{
+	enum xdg_toplevel_state *p = wl_array_add(states, sizeof(enum xdg_toplevel_state));
+	*p = state;
 }
 
 void bz_xdg_surface_configure_toplevel(struct bz_surface *bzsurf)
@@ -712,6 +762,14 @@ void bz_xdg_surface_configure_toplevel(struct bz_surface *bzsurf)
 	configevt->serial = wl_display_next_serial(wl_client_get_display(client));
 	configevt->type = BZ_XDG_SURF_TOPLEVEL;
 	wl_array_init(&configevt->toplevel.states);
+	bz_xdg_surface_add_toplevel_state(&configevt->toplevel.states, XDG_TOPLEVEL_STATE_TILED_LEFT);
+	bz_xdg_surface_add_toplevel_state(&configevt->toplevel.states, XDG_TOPLEVEL_STATE_TILED_RIGHT);
+	bz_xdg_surface_add_toplevel_state(&configevt->toplevel.states, XDG_TOPLEVEL_STATE_TILED_TOP);
+	bz_xdg_surface_add_toplevel_state(&configevt->toplevel.states, XDG_TOPLEVEL_STATE_TILED_BOTTOM);
+	bz_xdg_surface_add_toplevel_state(&configevt->toplevel.states, XDG_TOPLEVEL_STATE_CONSTRAINED_LEFT);
+	bz_xdg_surface_add_toplevel_state(&configevt->toplevel.states, XDG_TOPLEVEL_STATE_CONSTRAINED_RIGHT);
+	bz_xdg_surface_add_toplevel_state(&configevt->toplevel.states, XDG_TOPLEVEL_STATE_CONSTRAINED_TOP);
+	bz_xdg_surface_add_toplevel_state(&configevt->toplevel.states, XDG_TOPLEVEL_STATE_CONSTRAINED_BOTTOM);
 	configevt->toplevel.max_size.w = globals->drm.current_output->compositor_bounds.w;
 	configevt->toplevel.max_size.h = globals->drm.current_output->compositor_bounds.h;
 
@@ -729,7 +787,7 @@ void bz_xdg_surface_configure_toplevel(struct bz_surface *bzsurf)
 		);
 	}
 
-	// TODO-dl??: Set window capabilities..? (can be tested with foot)
+	// TODO-dl14: Set window capabilities..? (can be tested with foot)
 	// struct wl_array caps;
 	// wl_array_init(&caps);
 	// uint32_t *c1 = wl_array_add(&caps, sizeof(uint32_t));
@@ -745,6 +803,17 @@ void bz_xdg_surface_configure_toplevel(struct bz_surface *bzsurf)
 		configevt->toplevel.recommended_size.h,
 		&configevt->toplevel.states
 	);
+
+	if (bzsurf->xdgtoplevel->decoration != nullptr) {
+		// Breezy chooses to ignore the client's requested mode, and tries to force SSDs.
+		// configevt->toplevel.decoration_mode = bzsurf->xdgtoplevel->decoration->requested_mode;
+		configevt->toplevel.decoration_mode = ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
+
+		zxdg_toplevel_decoration_v1_send_configure(
+			bzsurf->xdgtoplevel->decoration->resource,
+			configevt->toplevel.decoration_mode
+		);
+	}
 
 	bz_list_append(bzsurf->xdgsurface->pending_configures, configevt);
 	xdg_surface_send_configure(bzsurf->xdgsurface->resource, configevt->serial);
@@ -833,6 +902,9 @@ static struct bz_rect *bz_calculate_popup_position(struct bz_xdg_positioner *pos
 	case XDG_POSITIONER_GRAVITY_LEFT:        case XDG_POSITIONER_GRAVITY_NONE:   case XDG_POSITIONER_GRAVITY_RIGHT:
 		bounds->y -= bounds->h/2;
 		break;
+	case XDG_POSITIONER_GRAVITY_BOTTOM_LEFT: case XDG_POSITIONER_GRAVITY_BOTTOM: case XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT:
+		// No change
+		break;
 	}
 	// Then shift it per its gravity
 	switch (positioner->gravity) {
@@ -841,6 +913,9 @@ static struct bz_rect *bz_calculate_popup_position(struct bz_xdg_positioner *pos
 		break;
 	case XDG_POSITIONER_GRAVITY_TOP:       case XDG_POSITIONER_GRAVITY_NONE:  case XDG_POSITIONER_GRAVITY_BOTTOM:
 		bounds->x -= bounds->w/2;
+		break;
+	case XDG_POSITIONER_GRAVITY_TOP_RIGHT: case XDG_POSITIONER_GRAVITY_RIGHT: case XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT:
+		// No change
 		break;
 	}
 
@@ -896,6 +971,16 @@ void bz_xdg_toplevel_dtor(struct wl_resource *data)
 
 	if (toplevel_data->wlsurface != nullptr) {
 		toplevel_data->wlsurface->xdgtoplevel = nullptr;
+
+		// Remove the surface's animations from this toplevel's workspace
+		struct bz_animation *anim; bz_list_foreach(anim, toplevel_data->wlsurface->transformations) {
+			bz_list_remove(toplevel_data->workspace->active_animations, anim, nullptr);
+		}
+	}
+
+	// Sever the link to its decoration object
+	if (toplevel_data->decoration != nullptr) {
+		toplevel_data->decoration->toplevel = nullptr;
 	}
 
 	free(toplevel_data);
@@ -918,8 +1003,16 @@ const struct xdg_toplevel_interface bz_xdg_toplevel_implementation = {
 	.set_minimized = bz_xdg_toplevel_set_minimized,
 };
 
-static void bz_xdg_toplevel_destroy(struct wl_client *client, struct wl_resource *resource)
+static void bz_xdg_toplevel_destroy(struct wl_client * /*client*/, struct wl_resource *resource)
 {
+	struct bz_xdg_toplevel *toplevel_data = wl_resource_get_user_data(resource);
+	if (toplevel_data->decoration != nullptr) {
+		wl_resource_post_error(resource, ZXDG_TOPLEVEL_DECORATION_V1_ERROR_ORPHANED,
+			"Client destroyed toplevel prior to its decoration object.");
+		bz_warn(BZ_LOG_WL_XDG_SHELL, "Client destroyed toplevel prior to its decoration object.");
+		return;
+	}
+
 	wl_resource_destroy(resource);
 }
 
@@ -929,11 +1022,11 @@ static void bz_xdg_toplevel_set_parent(
 	struct wl_resource *parent
 ) {
 	bz_error(BZ_LOG_WL_XDG_SHELL, "xdg_toplevel.set_parent not implemented");
-	// TODO
+	// TODO-api
 }
 
 static void bz_xdg_toplevel_set_title(
-	struct wl_client *client,
+	struct wl_client * /*client*/,
 	struct wl_resource *resource,
 	const char *title
 ) {
@@ -942,7 +1035,7 @@ static void bz_xdg_toplevel_set_title(
 }
 
 static void bz_xdg_toplevel_set_app_id(
-	struct wl_client *client,
+	struct wl_client * /*client*/,
 	struct wl_resource *resource,
 	const char *app_id
 ) {
@@ -959,7 +1052,7 @@ static void bz_xdg_toplevel_show_window_menu(
 	int32_t y
 ) {
 	bz_error(BZ_LOG_WL_XDG_SHELL, "xdg_toplevel.show_window_menu not implemented");
-	// TODO
+	// TODO-api
 }
 
 static void bz_xdg_toplevel_move(
@@ -969,7 +1062,7 @@ static void bz_xdg_toplevel_move(
 	uint32_t serial
 ) {
 	bz_error(BZ_LOG_WL_XDG_SHELL, "xdg_toplevel.move not implemented");
-	// TODO
+	// TODO-api
 }
 
 static void bz_xdg_toplevel_resize(
@@ -980,11 +1073,11 @@ static void bz_xdg_toplevel_resize(
 	uint32_t edges
 ) {
 	bz_error(BZ_LOG_WL_XDG_SHELL, "xdg_toplevel.resize not implemented");
-	// TODO
+	// TODO-api
 }
 
 static void bz_xdg_toplevel_set_max_size(
-	struct wl_client *client,
+	struct wl_client * /*client*/,
 	struct wl_resource *resource,
 	int32_t width,
 	int32_t height
@@ -1008,7 +1101,7 @@ static void bz_xdg_toplevel_set_max_size(
 }
 
 static void bz_xdg_toplevel_set_min_size(
-	struct wl_client *client,
+	struct wl_client * /*client*/,
 	struct wl_resource *resource,
 	int32_t width,
 	int32_t height
@@ -1034,13 +1127,13 @@ static void bz_xdg_toplevel_set_min_size(
 static void bz_xdg_toplevel_set_maximized(struct wl_client *client, struct wl_resource *resource)
 {
 	bz_error(BZ_LOG_WL_XDG_SHELL, "xdg_toplevel.set_maximized not implemented");
-	// TODO
+	// TODO-api
 }
 
 static void bz_xdg_toplevel_unset_maximized(struct wl_client *client, struct wl_resource *resource)
 {
 	bz_error(BZ_LOG_WL_XDG_SHELL, "xdg_toplevel.unset_maximized not implemented");
-	// TODO
+	// TODO-api
 }
 
 static void bz_xdg_toplevel_set_fullscreen(
@@ -1049,19 +1142,19 @@ static void bz_xdg_toplevel_set_fullscreen(
 	struct wl_resource *output
 ) {
 	bz_error(BZ_LOG_WL_XDG_SHELL, "xdg_toplevel.set_fullscreen not implemented");
-	// TODO
+	// TODO-api
 }
 
 static void bz_xdg_toplevel_unset_fullscreen(struct wl_client *client, struct wl_resource *resource)
 {
 	bz_error(BZ_LOG_WL_XDG_SHELL, "xdg_toplevel.unset_fullscreen not implemented");
-	// TODO
+	// TODO-api
 }
 
 static void bz_xdg_toplevel_set_minimized(struct wl_client *client, struct wl_resource *resource)
 {
 	bz_error(BZ_LOG_WL_XDG_SHELL, "xdg_toplevel.set_minimized not implemented");
-	// TODO
+	// TODO-api
 }
 
 
@@ -1097,7 +1190,7 @@ const struct xdg_popup_interface bz_xdg_popup_implementation = {
 	.reposition = bz_xdg_popup_reposition,
 };
 
-static void bz_xdg_popup_destroy(struct wl_client *client, struct wl_resource *resource)
+static void bz_xdg_popup_destroy(struct wl_client * /*client*/, struct wl_resource *resource)
 {
 	wl_resource_destroy(resource);
 }
@@ -1109,7 +1202,7 @@ static void bz_xdg_popup_grab(
 	uint32_t serial
 ) {
 	bz_error(BZ_LOG_WL_XDG_SHELL, "xdg_popup.grab() not implemented");
-	// TODO
+	// TODO-api
 }
 
 static void bz_xdg_popup_reposition(
@@ -1119,7 +1212,7 @@ static void bz_xdg_popup_reposition(
 	uint32_t token
 ) {
 	bz_error(BZ_LOG_WL_XDG_SHELL, "xdg_popup.reposition() not implemented");
-	// TODO
+	// TODO-api
 }
 
 // ---  Helpers  -----------------------------------------------------------------------------------

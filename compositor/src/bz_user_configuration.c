@@ -9,7 +9,7 @@
 #include <strings.h>
 #include <unistd.h>
 
-#include "stb/stb_image.h"
+#include "stb_image.h"
 
 #include "breezy/bz_breezy.h"
 #include "breezy/bz_logger.h"
@@ -36,9 +36,9 @@ int bz_user_config_initialize(struct bz_user_config *conf)
 		return 1;
 	}
 
-	conf->output_scale = 210; // Numerator over 120 (fractional scale protocol support)
+	conf->output_scale = 240; // Numerator over 120 (fractional scale protocol support)
 	conf->output_transform = WL_OUTPUT_TRANSFORM_NORMAL;
-	conf->tile_gap = 15;
+	conf->tile_gap = 10;
 
 	return 0;
 }
@@ -55,7 +55,7 @@ void bz_load_random_desktop_background(struct bz_user_config *conf)
 	DIR *dir = opendir(bg_dir);
 	if (!dir) {
 		bz_warn(BZ_LOG_USER_CONFIG, "Failed to list files in background directory.");
-		goto close_dir;
+		goto cleanup;
 	}
 
 	// Count the number of valid background images in that directory
@@ -65,6 +65,10 @@ void bz_load_random_desktop_background(struct bz_user_config *conf)
 		if (bz_is_valid_image(entry->d_name)) { file_count++; }
 	}
 	rewinddir(dir);
+	if (file_count == 0) {
+		bz_warn(BZ_LOG_USER_CONFIG, "No images were found in background directory.");
+		goto close_dir;
+	}
 
 	// Choose a random (valid) file to load
 	int32_t file_index = bz_rand_int(0, file_count-1);
@@ -102,6 +106,7 @@ void bz_load_random_desktop_background(struct bz_user_config *conf)
 
 	close_dir:
 		closedir(dir);
+	cleanup:
 		if (bg_dir != nullptr) free(bg_dir);
 }
 

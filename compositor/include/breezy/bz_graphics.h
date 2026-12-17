@@ -3,6 +3,7 @@
 // #################################################################################################
 
 #include <stdint.h>
+#include <xf86drmMode.h>
 
 #include "breezy/bz_breezy.h"
 #include "breezy/bz_wayland.h"

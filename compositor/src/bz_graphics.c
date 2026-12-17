@@ -14,12 +14,15 @@
 #include <EGL/eglext.h>
 #include <libdisplay-info/edid.h>
 #include <libdisplay-info/info.h>
+#include <X11/Xcursor/Xcursor.h>
 
+#include "breezy/bz_animation.h"
 #include "breezy/bz_list.h"
 #include "breezy/bz_logger.h"
 #include "breezy/bz_math.h"
 #include "breezy/bz_seat.h"
 #include "breezy/bz_wayland.h"
+#include "breezy/bz_window_management.h"
 #include "breezy/bz_wl_devices.h"
 #include "breezy/bz_wl_display.h"
 #include "breezy/bz_xdg_shell.h"
@@ -57,16 +60,17 @@ static int bz_gles_init(struct bz_breezy *breezy);
 static int bz_gles_load_egl_extensions(void);
 static int bz_gles_load_gles_extensions(void);
 static void bz_gles_create_unit_quad(struct bz_breezy *breezy);
-static void bz_gles_init_client_cursor(struct bz_breezy *breezy);
+static void bz_gles_init_compositor_cursor(struct bz_breezy *breezy);
 // Helpers
 static int bz_gles_assert_extension(const char *extensionList, const char *extensionName);
 static char *bz_get_egl_error_text(EGLint error);
 static void bz_gles_print_egl_error(char *function_name, EGLint error);
 static void bz_gles_render_and_commit(void *data);
 static void bz_gles_render_background(struct bz_breezy *breezy);
-static void bz_gles_render_applications(struct bz_breezy *breezy);
-static void bz_gles_render_surface(GLuint client_program, struct bz_surface *surface);
-static void bz_gles_draw_surface(GLuint client_program, struct bz_surface *surface);
+static void bz_gles_render_applications(struct bz_breezy *breezy, struct bz_active_output *output);
+static void bz_gles_render_workspace(struct bz_breezy *breezy, struct bz_workspace *workspace, GLuint client_program);
+static void bz_gles_render_surface(GLuint client_program, struct bz_surface *surface, uint32_t corner_radius);
+static void bz_gles_draw_surface(GLuint client_program, struct bz_surface *surface, uint32_t corner_radius);
 static void bz_gles_render_cursor(struct bz_breezy *breezy);
 static void bz_gles_build_uv_projection(bz_mat3 result, bool flip, double radians, struct bz_rect_dbl *viewport, struct bz_size *buff_size, int32_t buff_scale);
 // Shaders
@@ -240,10 +244,10 @@ static struct bz_output *bz_drm_get_output_data(struct bz_breezy *breezy, struct
 	out->transform = breezy->user_config.output_transform;
 	out->output_bounds = (struct bz_rect){ .x = 0, .y = 0, .w = mode->hdisplay, .h = mode->vdisplay };
 	out->compositor_bounds = (struct bz_rect){
-		.x = out->output_bounds.x / (out->scale/120.0),
-		.y = out->output_bounds.y / (out->scale/120.0),
-		.w = (out->transform & 1 ? out->output_bounds.h : out->output_bounds.w) / (out->scale/120.0),
-		.h = (out->transform & 1 ? out->output_bounds.w : out->output_bounds.h) / (out->scale/120.0)
+		.x = out->output_bounds.x / (out->scale/120.0f),
+		.y = out->output_bounds.y / (out->scale/120.0f),
+		.w = (out->transform & 1 ? out->output_bounds.h : out->output_bounds.w) / (out->scale/120.0f),
+		.h = (out->transform & 1 ? out->output_bounds.w : out->output_bounds.h) / (out->scale/120.0f)
 	};
 	out->refresh_rate = mode->vrefresh * 1000;
 	out->size_in_mms = (struct bz_size){
@@ -484,8 +488,8 @@ void bz_drm_handle_pageflip(
 
 	// Emit the Wayland "done" event for all active frame callbacks.
 	uint32_t timestamp = (uint32_t)((uint64_t)tv_sec * 1000 + tv_usec / 1000);
-	struct bz_surface *surface; bz_list_foreach(surface, breezy->window_mgmt.activable_surfaces) {
-		if (surface->role == BZ_SURF_ROLE_XDG_TOPLEVEL) {
+	struct bz_active_output *output; bz_list_foreach(output, breezy->window_mgmt.active_outputs) {
+		struct bz_surface *surface; bz_list_foreach(surface, output->current_space->activable_surfaces) {
 			bz_graphics_process_frame_callbacks(surface, timestamp);
 		}
 	}
@@ -666,7 +670,7 @@ static int bz_gles_init(struct bz_breezy *breezy)
 		EGL_RED_SIZE, 8,
 		EGL_GREEN_SIZE, 8,
 		EGL_BLUE_SIZE, 8,
-		EGL_ALPHA_SIZE, 0,
+		EGL_ALPHA_SIZE, 8,
 		EGL_DEPTH_SIZE, 16,
 		EGL_STENCIL_SIZE, 8,
 		EGL_NONE
@@ -736,7 +740,7 @@ static int bz_gles_init(struct bz_breezy *breezy)
 	// Define some GLES configs
 	glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
 	bz_gles_create_unit_quad(breezy);
-	bz_gles_init_client_cursor(breezy);
+	bz_gles_init_compositor_cursor(breezy);
 
 	// Create our "client shader program" for drawing connected clients
 	GLuint program = bz_gles_create_client_shader_program();
@@ -804,21 +808,32 @@ static void bz_gles_create_unit_quad(struct bz_breezy *breezy)
 	glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
 }
 
-static void bz_gles_init_client_cursor(struct bz_breezy *breezy)
+static void bz_gles_init_compositor_cursor(struct bz_breezy *breezy)
 {
 	struct bz_renderable *cursor = &breezy->gl.cursor;
+	float scale = breezy->drm.current_output->scale / 120.0f;
 	cursor->compositor_bounds.x = breezy->drm.current_output->compositor_bounds.w/2;
 	cursor->compositor_bounds.y = breezy->drm.current_output->compositor_bounds.h/2;
-	cursor->render_bounds.w = 24;
-	cursor->render_bounds.h = 24;
-	struct bz_position *offset = &breezy->gl.cursor_offset;
-	offset->x = 12;
-	offset->y = 12;
+	uint32_t *pixels;
 
-	uint32_t pixels[cursor->render_bounds.w * cursor->render_bounds.h];
-	for (int32_t row = 0; row < cursor->render_bounds.h; row++) {
-		for (int32_t col = 0; col < cursor->render_bounds.w; col++) {
-			pixels[row * cursor->render_bounds.w + col] = col < row ? 0xffff0000 : 0x00000000;
+	XcursorImage *img = XcursorLibraryLoadImage("left_ptr", "Adwaita", 16 * scale);
+	if (img) {
+		cursor->compositor_bounds.w = img->width;
+		cursor->compositor_bounds.h = img->height;
+		breezy->gl.cursor_offset.x = img->xhot;
+		breezy->gl.cursor_offset.y = img->yhot;
+		pixels = img->pixels;
+	} else {
+		cursor->compositor_bounds.w = 16;
+		cursor->compositor_bounds.h = 16;
+		breezy->gl.cursor_offset.x = 0;
+		breezy->gl.cursor_offset.y = 0;
+
+		pixels = calloc(cursor->compositor_bounds.w * cursor->compositor_bounds.h, sizeof(*pixels));
+		for (int32_t row = 0; row < cursor->compositor_bounds.h; row++) {
+			for (int32_t col = 0; col < cursor->compositor_bounds.w; col++) {
+				pixels[row * cursor->compositor_bounds.w + col] = col < row ? 0xffff0000 : 0x00000000;
+			}
 		}
 	}
 
@@ -832,13 +847,19 @@ static void bz_gles_init_client_cursor(struct bz_breezy *breezy)
 		GL_TEXTURE_2D,
 		0,
 		GL_BGRA_EXT,
-		cursor->render_bounds.w,
-		cursor->render_bounds.h,
+		cursor->compositor_bounds.w,
+		cursor->compositor_bounds.h,
 		0,
 		GL_BGRA_EXT,
 		GL_UNSIGNED_BYTE,
 		pixels
 	);
+
+	if (img) {
+		XcursorImageDestroy(img);
+	} else {
+		free(pixels);
+	}
 }
 
 /**
@@ -904,21 +925,32 @@ static void bz_gles_render_and_commit(void *data) {
 		return;
 	}
 
+	// TODO: Support multiple outputs. We may want to provide "output" as a parameter to this fn?
+	struct bz_active_output *output = breezy->window_mgmt.active_outputs->head->data;
+
 	// -- Render time! --
 	glViewport(0, 0, breezy->drm.current_output->output_bounds.w, breezy->drm.current_output->output_bounds.h);
-	glClear(GL_COLOR_BUFFER_BIT);            // First, clear the screen
+	glClear(GL_COLOR_BUFFER_BIT);
 	glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 
-	glEnable(GL_BLEND); // TODO-dl??: Do this per-surface, and disable blend for fully opaque surfaces
-	// glDisable(GL_BLEND);
+	glEnable(GL_BLEND);
+	// glDisable(GL_BLEND); // TODO: Disable blend for full-screen windows. (actually, skip composition for those.)
 
-	bz_gles_render_background(breezy);
-
-	if (breezy->gl.vbo != 0) {
-		bz_gles_render_applications(breezy); // Then render the applications.
-		bz_gles_render_cursor(breezy);       // Lastly, put the cursor on the top.
+	// Schedule a new render if we have active animations. Comes before animation processing so the
+	//   screen doesn't get stuck displaying the final frame of the previous animation(s).
+	if (output->current_space->active_animations->length > 0 ||
+	(
+		output->transitioning_space != nullptr &&
+		output->transitioning_space->active_animations->length > 0
+	)) {
+		bz_graphics_schedule_render(breezy);
 	}
 
+	if (breezy->gl.vbo != 0) {
+		bz_gles_render_background(breezy);           // First, render the desktop background,
+		bz_gles_render_applications(breezy, output); // ...then the applications,
+		bz_gles_render_cursor(breezy);               // ...and lastly put the cursor on the top.
+	}
 
 	// Buffer switcheroo
 	eglSwapBuffers(breezy->gl.display, breezy->gl.surface);
@@ -983,12 +1015,20 @@ static void bz_gles_render_background(struct bz_breezy *breezy)
 		GLint alphaLocation = glGetUniformLocation(client_program, "u_alpha");
 		glUniform1f(alphaLocation, 1.0f);
 
+		// Set our render size
+		GLint sizeLocation = glGetUniformLocation(client_program, "u_size");
+		glUniform2f(sizeLocation, out_bounds->w, out_bounds->h);
+
+		// Set our corner radius
+		GLint radiusLocation = glGetUniformLocation(client_program, "u_radius");
+		glUniform1f(radiusLocation, 0.0f);
+
 		// Render!
 		glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 	}
 }
 
-static void bz_gles_render_applications(struct bz_breezy *breezy)
+static void bz_gles_render_applications(struct bz_breezy *breezy, struct bz_active_output *output)
 {
 	// Load our program
 	GLuint client_program = breezy->gl.client_shader_program;
@@ -1004,36 +1044,62 @@ static void bz_gles_render_applications(struct bz_breezy *breezy)
 	glEnableVertexAttribArray(1);
 
 	// ...then render each activable surface
-	struct bz_surface *main_surface;
-	bz_list_foreach(main_surface, breezy->window_mgmt.activable_surfaces) {
+	if (output->transition_on_top) {
+		bz_gles_render_workspace(breezy, output->current_space, client_program);
+	}
+	if (
+		output->transitioning_space != nullptr &&
+		output->transitioning_space->active_animations->length > 0
+	) {
+		bz_gles_render_workspace(breezy, output->transitioning_space, client_program);
+	}
+	if (!output->transition_on_top) {
+		bz_gles_render_workspace(breezy, output->current_space, client_program);
+	}
+}
+
+static void bz_gles_render_workspace(
+	struct bz_breezy *breezy,
+	struct bz_workspace *workspace,
+	GLuint client_program
+) {
+	uint64_t current_time = bz_get_current_time_ms(); // Synchronizes the animations
+
+	struct bz_surface *main_surface; bz_list_foreach(main_surface, workspace->activable_surfaces) {
 		if (main_surface->role == BZ_SURF_ROLE_XDG_TOPLEVEL) {
-			bz_recompute_physical_position(main_surface); // TODO-dl13: Cache to optimize..? and/or put after commit?
-			bz_gles_render_surface(client_program, main_surface);
+			bz_recompute_physical_position(main_surface, current_time); // TODO: Cache to optimize..? and/or put after commit?
+			bz_gles_render_surface(client_program, main_surface, breezy->user_config.tile_gap);
 		}
 	}
 }
 
-static void bz_gles_render_surface(GLuint client_program, struct bz_surface *surface)
+static void bz_gles_render_surface(GLuint client_program, struct bz_surface *surface, uint32_t corner_radius)
 {
 	// First, render each item in the surface stack.
 	struct bz_surface *stack_item; bz_list_foreach(stack_item, surface->active_state->surface_stack) {
 		if (stack_item == surface) {
-			bz_gles_draw_surface(client_program, stack_item);
+			// Full-screen and non-toplevel windows get no radius
+			uint32_t radius =
+					surface->role != BZ_SURF_ROLE_XDG_TOPLEVEL ||
+					surface->section == nullptr ||
+					surface->section->parent == nullptr
+				? 0 : corner_radius;
+			bz_gles_draw_surface(client_program, stack_item, radius);
 		} else {
-			bz_gles_render_surface(client_program, stack_item);
+			bz_gles_render_surface(client_program, stack_item, corner_radius);
 		}
 	}
 
-	// Next, render each popup.
+	// Next, render each popup. Putting it here ensures popups are always on top.
 	struct bz_xdg_popup *popup; bz_list_foreach(popup, surface->popups) {
-		bz_gles_render_surface(client_program, popup->wlsurface);
+		bz_gles_render_surface(client_program, popup->wlsurface, corner_radius);
 	}
 }
 
-static void bz_gles_draw_surface(GLuint client_program, struct bz_surface *surface)
+static void bz_gles_draw_surface(GLuint client_program, struct bz_surface *surface, uint32_t corner_radius)
 {
 	struct bz_renderable renderable = surface->renderable;
-	if (renderable.texture != 0 && surface->active_state->buffer != nullptr) {
+	if (renderable.texture != 0) {
 		// Load our surface projection matrix
 		bz_mat3 projection = {0};
 		struct bz_rect *bounds = &renderable.render_bounds;
@@ -1065,7 +1131,17 @@ static void bz_gles_draw_surface(GLuint client_program, struct bz_surface *surfa
 
 		// Set our alpha
 		GLint alphaLocation = glGetUniformLocation(client_program, "u_alpha");
-		glUniform1f(alphaLocation, surface->appears_focused ? 1.0f : 0.8f);
+		float opacity = renderable.opacity;
+		if (!surface->appears_focused) { opacity *= 0.8f; }
+		glUniform1f(alphaLocation, opacity);
+
+		// Set our render size
+		GLint sizeLocation = glGetUniformLocation(client_program, "u_size");
+		glUniform2f(sizeLocation, bounds->w, bounds->h);
+
+		// Set our corner radius
+		GLint radiusLocation = glGetUniformLocation(client_program, "u_radius");
+		glUniform1f(radiusLocation, corner_radius);
 
 		// Render!
 		glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
@@ -1078,21 +1154,26 @@ static void bz_gles_render_cursor(struct bz_breezy *breezy)
 	struct bz_rect_dbl *viewport = nullptr;
 	struct bz_size *buff_size = nullptr;
 	int32_t buff_scale = 1;
+	float output_scale = breezy->drm.current_output->scale / 120.0f;
 	if (breezy->window_mgmt.pointer_focus == nullptr) {
 		cursor = &breezy->gl.cursor;
 		cursor->render_bounds.x = cursor->compositor_bounds.x - breezy->gl.cursor_offset.x;
 		cursor->render_bounds.y = cursor->compositor_bounds.y - breezy->gl.cursor_offset.x;
+		cursor->render_bounds.w = cursor->compositor_bounds.w / output_scale;
+		cursor->render_bounds.h = cursor->compositor_bounds.h / output_scale;
 	} else {
 		struct wl_resource *focused_surf = breezy->window_mgmt.pointer_focus->resource;
 		struct wl_client *client = wl_resource_get_client(focused_surf);
 		struct bz_client *client_data = wl_client_get_user_data(client);
 		if (client_data->cursor_surface && client_data->cursor_surface->cursor) {
-			cursor = &client_data->cursor_surface->renderable;
-			cursor->render_bounds.x = cursor->compositor_bounds.x - client_data->cursor_surface->cursor->hotspot.x;
-			cursor->render_bounds.y = cursor->compositor_bounds.y - client_data->cursor_surface->cursor->hotspot.y;
 			viewport = client_data->cursor_surface->active_state->vp_source;
 			buff_size = client_data->cursor_surface->renderable.buffer_size;
 			buff_scale = client_data->cursor_surface->active_state->scale;
+			cursor = &client_data->cursor_surface->renderable;
+			cursor->render_bounds.x = cursor->compositor_bounds.x - client_data->cursor_surface->cursor->hotspot.x;
+			cursor->render_bounds.y = cursor->compositor_bounds.y - client_data->cursor_surface->cursor->hotspot.y;
+			cursor->render_bounds.w = cursor->compositor_bounds.w * output_scale;
+			cursor->render_bounds.h = cursor->compositor_bounds.h * output_scale;
 		}
 	}
 	if (cursor != nullptr && cursor->texture != 0) {
@@ -1133,6 +1214,14 @@ static void bz_gles_render_cursor(struct bz_breezy *breezy)
 		// Set our alpha to "fully opaque"
 		GLint alphaLocation = glGetUniformLocation(client_program, "u_alpha");
 		glUniform1f(alphaLocation, 1.0f);
+
+		// Set our render size
+		GLint sizeLocation = glGetUniformLocation(client_program, "u_size");
+		glUniform2f(sizeLocation, bounds->w, bounds->h);
+
+		// Set our corner radius
+		GLint radiusLocation = glGetUniformLocation(client_program, "u_radius");
+		glUniform1f(radiusLocation, 0.0f);
 
 		// Render!
 		glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
@@ -1244,7 +1333,7 @@ int bz_graphics_initialize(struct bz_breezy *breezy) {
 	}
 
 	// Open our DRM device / graphics card, and claim master
-	// TODO: Swap this out to choose a graphics device more intelligently with udev.
+	// TODO-dl14: Swap this out to choose a graphics device more intelligently with udev.
 	breezy->drm.device_id = bz_seat_open_device(breezy, "/dev/dri/card1", &breezy->drm.fd);
 	if (breezy->drm.fd < 0) {
 		bz_error(BZ_LOG_GRAPHICS, "Failed to open DRM device.");
@@ -1425,19 +1514,11 @@ int bz_graphics_deactivate(struct bz_breezy *breezy)
 	return retVal;
 }
 
-/**
- * Processes all frame callbacks for the given list of surfaces (of type "struct bz_surface *"),
- * submitting the "done" request for each surface that has an active frame request and is visible,
- * and then cleans up those callbacks.
- *
- * (Exposed as "public" for testing purposes only.)
- */
+/** (Exposed as "public" for testing purposes only.) */
 void bz_graphics_process_frame_callbacks(struct bz_surface *surface, uint32_t timestamp)
 {
-	// First, process the callbacks for each item in the surface stack.
-	struct bz_surface *stack_item; bz_list_foreach(stack_item, surface->active_state->surface_stack) {
+	struct bz_surface *stack_item; bz_list_foreach(stack_item, surface->active_state->surface_stack) { // TODO-dl14: Hit a heap-use-after-free here quitting chromium-wl's "didn't close correctly" popup. Surface was already freed.
 		if (stack_item == surface) {
-			// TODO-dl14: Only emit for surfaces that are visible.
 			struct wl_resource *curr_cb;
 			bz_list_foreach(curr_cb, stack_item->active_state->frame_callbacks) {
 				wl_callback_send_done(curr_cb, timestamp);
@@ -1447,10 +1528,5 @@ void bz_graphics_process_frame_callbacks(struct bz_surface *surface, uint32_t ti
 		} else {
 			bz_graphics_process_frame_callbacks(stack_item, timestamp);
 		}
-	}
-
-	// Next, process the callbacks for each popup.
-	struct bz_xdg_popup *popup; bz_list_foreach(popup, surface->popups) {
-		bz_graphics_process_frame_callbacks(popup->wlsurface, timestamp);
 	}
 }

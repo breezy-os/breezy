@@ -87,7 +87,7 @@ void bz_seat_dtor(struct wl_resource *data)
 }
 
 /** Gets executed whenever a client binds to wl_seat. */
-void bz_seat_constructor(struct wl_client *client, void *data, uint32_t version, uint32_t id)
+void bz_seat_constructor(struct wl_client *client, void * /*data*/, uint32_t version, uint32_t id)
 {
 	bz_debug(BZ_LOG_WL_DEVICES, "Binding a client to wl_seat with version %d.", version);
 
@@ -274,9 +274,9 @@ static void bz_seat_get_keyboard(
 
 	// If the active/focused surface belongs to the current client, then we should also send it the
 	//   keyboard "enter + modifiers" events.
-	struct bz_surface *active_surf = bz_mgmt_get_active_surface(&breezy->window_mgmt);
+	struct bz_surface *active_surf = breezy->window_mgmt.keyboard_focus;
 	if (active_surf != nullptr && wl_resource_get_client(active_surf->resource) == client) {
-		bz_mgmt_notify_kb_enter(
+		bz_keyboard_notify_enter(
 			wl_display_next_serial(breezy->wayland.display),
 			wl_display_next_serial(breezy->wayland.display),
 			breezy->input.xkb_state,
@@ -296,10 +296,10 @@ static void bz_seat_get_keyboard(
 static void bz_seat_get_touch(struct wl_client *client, struct wl_resource *resource, uint32_t id)
 {
 	bz_error(BZ_LOG_WL_DEVICES, "wl_seat.get_touch not implemented");
-	// TODO
+	// TODO-api
 }
 
-static void bz_seat_release(struct wl_client *client, struct wl_resource *resource)
+static void bz_seat_release(struct wl_client * /*client*/, struct wl_resource *resource)
 {
 	wl_resource_destroy(resource);
 }
@@ -400,7 +400,7 @@ static void bz_pointer_set_cursor(
 		bz_error(BZ_LOG_WL_DEVICES, "Failed to execute 'pointer::set_cursor'.");
 }
 
-static void bz_pointer_release(struct wl_client *client, struct wl_resource *resource)
+static void bz_pointer_release(struct wl_client * /*client*/, struct wl_resource *resource)
 {
 	wl_resource_destroy(resource);
 }
@@ -427,9 +427,30 @@ const struct wl_keyboard_interface bz_keyboard_implementation = {
 	.release = bz_keyboard_release,
 };
 
-static void bz_keyboard_release(struct wl_client *client, struct wl_resource *resource)
+static void bz_keyboard_release(struct wl_client * /*client*/, struct wl_resource *resource)
 {
 	wl_resource_destroy(resource);
+}
+
+void bz_keyboard_notify_enter(
+	uint32_t enter_serial,
+	uint32_t modifiers_serial,
+	struct xkb_state *xkbstate,
+	struct wl_resource *keyboard,
+	struct wl_resource *surface
+) {
+	struct wl_array keys;
+	wl_array_init(&keys); // TODO-dl14: Populate this properly
+	wl_keyboard_send_enter(keyboard, enter_serial, surface, &keys);
+	wl_keyboard_send_modifiers(
+		keyboard,
+		modifiers_serial,
+		xkb_state_serialize_mods(xkbstate,   XKB_STATE_MODS_DEPRESSED),
+		xkb_state_serialize_mods(xkbstate,   XKB_STATE_MODS_LATCHED),
+		xkb_state_serialize_mods(xkbstate,   XKB_STATE_MODS_LOCKED),
+		xkb_state_serialize_layout(xkbstate, XKB_STATE_LAYOUT_EFFECTIVE)
+	);
+	wl_array_release(&keys);
 }
 
 
@@ -488,7 +509,8 @@ const struct wl_output_interface bz_output_implementation = {
 
 static void bz_output_release(struct wl_client *client, struct wl_resource *resource) {
 	bz_error(BZ_LOG_WL_DEVICES, "wl_output.release not implemented");
-	// TODO
+	// TODO-api
+	// TODO-dl14: Also clean up output references inside window_mgmt
 }
 
 
@@ -497,7 +519,7 @@ static void bz_output_release(struct wl_client *client, struct wl_resource *reso
 // -------------------------------------------------------------------------------------------------
 
 /** Gets executed whenever a client binds to wl_data_device_manager. */
-void bz_data_device_manager_constructor(struct wl_client *client, void *data, uint32_t version, uint32_t id)
+void bz_data_device_manager_constructor(struct wl_client *client, void * /*data*/, uint32_t version, uint32_t id)
 {
 	bz_debug(BZ_LOG_WL_DEVICES, "Binding a client to wl_data_device_manager with version %d.", version);
 
@@ -526,7 +548,7 @@ static void bz_data_device_manager_create_data_source(
 	uint32_t id
 ) {
 	bz_error(BZ_LOG_WL_DEVICES, "wl_data_device_manager.create_data_source not implemented");
-	// TODO
+	// TODO-api
 }
 
 static void bz_data_device_manager_get_data_device(
@@ -614,7 +636,7 @@ static void bz_data_device_start_drag(
 	uint32_t serial
 ) {
 	bz_error(BZ_LOG_WL_DEVICES, "wl_data_device.start_drag not implemented");
-	// TODO
+	// TODO-api
 }
 
 static void bz_data_device_set_selection(
@@ -624,11 +646,11 @@ static void bz_data_device_set_selection(
 	uint32_t serial
 ) {
 	bz_error(BZ_LOG_WL_DEVICES, "wl_data_device.set_selection not implemented");
-	// TODO
+	// TODO-api
 }
 
 static void bz_data_device_release(struct wl_client *client, struct wl_resource *resource)
 {
 	bz_error(BZ_LOG_WL_DEVICES, "wl_data_device.release not implemented");
-	// TODO
+	// TODO-api
 }

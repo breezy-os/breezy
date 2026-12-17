@@ -4,12 +4,12 @@
 #include <fractional-scale-v1-server-protocol.h>
 #include <stdint.h>
 #include <stdlib.h>
-#include <string.h>
 
 #include <wayland-server.h>
 #include <xdg-shell-server-protocol.h>
 #include <viewporter-server-protocol.h>
 
+#include "breezy/bz_animation.h"
 #include "breezy/bz_graphics.h"
 #include "breezy/bz_list.h"
 #include "breezy/bz_logger.h"
@@ -20,6 +20,7 @@
 #include "breezy/bz_xdg_shell.h"
 #include "breezy/bz_wp_viewporter.h"
 #include "breezy/bz_wp_fractional_scale.h"
+#include "breezy/bz_xdg_decoration.h"
 
 
 // =================================================================================================
@@ -34,6 +35,7 @@ static void bz_compositor_create_region(struct wl_client *client, struct wl_reso
 // Helpers
 static struct bz_surface_state *bz_init_surface_state(void);
 static void bz_free_surface_state(struct bz_surface_state *state);
+static void bz_on_buffer_destroy(struct wl_listener *listener, void *data);
 
 // -- wl_subcompositor --
 
@@ -70,7 +72,7 @@ static void bz_surface_set_buffer_scale(struct wl_client *client, struct wl_reso
 static void bz_surface_damage_buffer(struct wl_client *client, struct wl_resource *resource, int32_t x, int32_t y, int32_t width, int32_t height);
 static void bz_surface_offset(struct wl_client *client, struct wl_resource *resource, int32_t x, int32_t y);
 // Helpers
-void bz_recompute_physical_position(struct bz_surface *surface);
+void bz_recompute_physical_position(struct bz_surface *surface, uint64_t timestamp);
 struct bz_surface *bz_get_root_surface(struct bz_surface *surface);
 static void bz_write_surface_texture(struct bz_surface *surface_data, bool full_redraw);
 static void bz_apply_buffer_damage(uint32_t *shm_data, int32_t buff_w, int32_t buff_h, struct bz_list *damage);
@@ -104,7 +106,7 @@ static bool bz_subsurface_state_matches(void *list_item, void *match_data);
 // -------------------------------------------------------------------------------------------------
 
 /** Gets executed whenever a client binds to wl_compositor. */
-void bz_compositor_constructor(struct wl_client *client, void *data, uint32_t version, uint32_t id)
+void bz_compositor_constructor(struct wl_client *client, void * /*data*/, uint32_t version, uint32_t id)
 {
 	bz_debug(BZ_LOG_WL_DISPLAY, "Binding a client to wl_compositor with version %d.", version);
 
@@ -148,6 +150,11 @@ static void bz_compositor_create_surface(
 		wl_client_post_no_memory(client);
 		goto content_updates_alloc_failed;
 	}
+	struct bz_list *transformations = bz_list_create();
+	if (transformations == nullptr) {
+		wl_client_post_no_memory(client);
+		goto transformations_alloc_failed;
+	}
 	struct bz_list *popups = bz_list_create();
 	if (popups == nullptr) {
 		wl_client_post_no_memory(client);
@@ -180,6 +187,8 @@ static void bz_compositor_create_surface(
 	surface->content_updates = content_updates;
 	surface->renderable.compositor_bounds.x = 0;
 	surface->renderable.compositor_bounds.y = 0;
+	surface->renderable.opacity = 1.0f;
+	surface->transformations = transformations;
 	surface->popups = popups;
 
 	// Starts with only itself in its stack of surfaces.
@@ -193,6 +202,8 @@ static void bz_compositor_create_surface(
 	resource_failed:
 		bz_list_free(popups, nullptr);
 	popups_alloc_failed:
+		bz_list_free(transformations, nullptr);
+	transformations_alloc_failed:
 		bz_list_free(content_updates, nullptr);
 	content_updates_alloc_failed:
 		bz_free_surface_state(active);
@@ -288,6 +299,9 @@ static struct bz_surface_state *bz_init_surface_state(void)
 		goto subsurface_list_failed;
 	}
 
+	state->buffer_destroy_listener.notify = bz_on_buffer_destroy;
+	wl_list_init(&state->buffer_destroy_listener.link);
+
 	state->dirty_opaque_region = false;
 	state->opaque_region = nullptr;
 	state->dirty_input_region = false;
@@ -355,7 +369,17 @@ static void bz_free_surface_state(struct bz_surface_state *state)
 	if (state->min_size != nullptr)        { free(state->min_size);        }
 	if (state->max_size != nullptr)        { free(state->max_size);        }
 
+	wl_list_remove(&state->buffer_destroy_listener.link);
+
 	free(state);
+}
+
+static void bz_on_buffer_destroy(struct wl_listener *listener, void * /*data*/)
+{
+	struct bz_surface_state *state = wl_container_of(listener, state, buffer_destroy_listener);
+	state->buffer = nullptr;
+	wl_list_remove(&listener->link);
+	wl_list_init(&listener->link); // Reinit for safety.
 }
 
 
@@ -364,7 +388,7 @@ static void bz_free_surface_state(struct bz_surface_state *state)
 // -------------------------------------------------------------------------------------------------
 
 /** Gets executed whenever a client binds to wl_subcompositor. */
-void bz_subcompositor_constructor(struct wl_client *client, void *data, uint32_t version, uint32_t id)
+void bz_subcompositor_constructor(struct wl_client *client, void * /*data*/, uint32_t version, uint32_t id)
 {
 	bz_debug(BZ_LOG_WL_DISPLAY, "Binding a client to wl_subcompositor with version %d.", version);
 
@@ -382,7 +406,7 @@ const struct wl_subcompositor_interface bz_subcompositor_implementation = {
 	.get_subsurface = bz_subcompositor_get_subsurface,
 };
 
-static void bz_subcompositor_destroy(struct wl_client *client, struct wl_resource *resource)
+static void bz_subcompositor_destroy(struct wl_client * /*client*/, struct wl_resource *resource)
 {
 	wl_resource_destroy(resource);
 }
@@ -501,7 +525,7 @@ const struct wl_region_interface bz_region_implementation = {
 	.subtract = bz_region_subtract,
 };
 
-static void bz_region_destroy(struct wl_client *client, struct wl_resource *resource)
+static void bz_region_destroy(struct wl_client * /*client*/, struct wl_resource *resource)
 {
 	wl_resource_destroy(resource);
 }
@@ -605,9 +629,11 @@ bool bz_region_contain_point(struct bz_rect *bounds, struct bz_list *mutations, 
 void bz_surface_dtor(struct wl_resource *data)
 {
 	struct bz_surface *bzsurf = wl_resource_get_user_data(data);
+	struct wl_client *client = wl_resource_get_client(data);
+	struct bz_client *bzclient = wl_client_get_user_data(client);
 
 	// Remove it from our window management functionality
-	bz_mgmt_untrack_surface_on_destroy(bzsurf);
+	bz_window_untrack_surface_on_destroy(bzsurf);
 
 	// If this is destroying a child, remove it from its parent.
 	bz_sever_child_from_parent(bzsurf); // No-op if not a child.
@@ -647,6 +673,15 @@ void bz_surface_dtor(struct wl_resource *data)
 		bzsurf->xdgpopup->wlsurface = nullptr;
 	}
 
+	// If it's a toplevel surface, remove its animations from its workspace.
+	if (bzsurf->role == BZ_SURF_ROLE_XDG_TOPLEVEL && bzsurf->xdgtoplevel != nullptr) {
+		struct bz_animation *anim; bz_list_foreach(anim, bzsurf->transformations) {
+			bz_list_remove(bzsurf->xdgtoplevel->workspace->active_animations, anim, nullptr);
+		}
+	}
+	// ...and from the surface itself.
+	bz_list_free(bzsurf->transformations, free);
+
 	// If it's a cursor surface, free the role data
 	if (bzsurf->role == BZ_SURF_ROLE_WL_CURSOR && bzsurf->cursor != nullptr) {
 		free(bzsurf->cursor);
@@ -685,9 +720,7 @@ void bz_surface_dtor(struct wl_resource *data)
 	free(bzsurf);
 
 	// Not sure I really like this here... keep an eye out for a better place to unrender clients.
-	struct wl_client *client = wl_resource_get_client(data);
-	struct bz_client *client_data = wl_client_get_user_data(client);
-	bz_graphics_schedule_render(client_data->breezy);
+	bz_graphics_schedule_render(bzclient->breezy);
 }
 
 const struct wl_surface_interface bz_surface_implementation = {
@@ -704,7 +737,7 @@ const struct wl_surface_interface bz_surface_implementation = {
 	.offset = bz_surface_offset,
 };
 
-static void bz_surface_destroy(struct wl_client *client, struct wl_resource *resource)
+static void bz_surface_destroy(struct wl_client * /*client*/, struct wl_resource *resource)
 {
 	struct bz_surface *surface_data = wl_resource_get_user_data(resource);
 
@@ -724,14 +757,39 @@ static void bz_surface_destroy(struct wl_client *client, struct wl_resource *res
 }
 
 static void bz_surface_attach(
-	struct wl_client *client,
+	struct wl_client * /*client*/,
 	struct wl_resource *resource,
 	struct wl_resource *buffer,
 	int32_t x,
 	int32_t y
 ) {
 	struct bz_surface *surf_data = wl_resource_get_user_data(resource);
+
 	surf_data->pending_state->buffer = buffer;
+	wl_list_remove(&surf_data->pending_state->buffer_destroy_listener.link);
+	wl_list_init(&surf_data->pending_state->buffer_destroy_listener.link); // Reinit for safety.
+	if (buffer != nullptr) {
+		wl_resource_add_destroy_listener(buffer, &surf_data->pending_state->buffer_destroy_listener);
+	}
+
+	// >> XDG Decoration
+	// "For objects of version 1, [...] any attempts by a client to attach or manipulate a buffer
+	//   prior to the first xdg_toplevel_decoration.configure event must also be treated as errors."
+	if (
+		// If this is a toplevel...
+		surf_data->role == BZ_SURF_ROLE_XDG_TOPLEVEL &&
+		// ...with a decoration of version 1...
+		surf_data->xdgtoplevel != nullptr && surf_data->xdgtoplevel->decoration != nullptr &&
+		wl_resource_get_version(surf_data->xdgtoplevel->decoration->resource) == 1 &&
+		// ...and hasn't been configured yet.
+		surf_data->xdgsurface != nullptr  && surf_data->xdgsurface->last_acked_configure == nullptr
+	) {
+		wl_resource_post_error(resource, ZXDG_TOPLEVEL_DECORATION_V1_ERROR_UNCONFIGURED_BUFFER,
+			"Client attempted to attach a buffer prior to the toplevel decoration getting configured.");
+		bz_error(BZ_LOG_WL_DISPLAY,
+			"Client attempted to attach a buffer prior to the toplevel decoration getting configured.");
+		return;
+	}
 
 	if (wl_resource_get_version(resource) < 5) {
 		// x and y can only be used if the version is less than 5
@@ -750,7 +808,7 @@ static void bz_surface_attach(
 }
 
 static void bz_surface_damage(
-	struct wl_client *client,
+	struct wl_client * /*client*/,
 	struct wl_resource *resource,
 	int32_t x,
 	int32_t y,
@@ -806,7 +864,7 @@ static void bz_surface_frame(
 }
 
 static void bz_surface_set_opaque_region(
-	struct wl_client *client,
+	struct wl_client * /*client*/,
 	struct wl_resource *resource,
 	struct wl_resource *region
 ) {
@@ -837,7 +895,7 @@ static void bz_surface_set_opaque_region(
 }
 
 static void bz_surface_set_input_region(
-	struct wl_client *client,
+	struct wl_client * /*client*/,
 	struct wl_resource *resource,
 	struct wl_resource *region
 ) {
@@ -951,10 +1009,11 @@ static void bz_surface_commit(struct wl_client *client, struct wl_resource *reso
 	if (wl_resource_get_version(resource) >= WL_SURFACE_PREFERRED_BUFFER_TRANSFORM_SINCE_VERSION) {
 		wl_surface_send_preferred_buffer_transform(resource, current_output->transform);
 	}
-	if (bzsurf->fractional_scale != nullptr) {
+	if (bzsurf->fractional_scale != nullptr && bzsurf->fractional_scale->last_sent_scale != current_output->scale) {
 		wp_fractional_scale_v1_send_preferred_scale(
 			bzsurf->fractional_scale->resource,
 			current_output->scale);
+		bzsurf->fractional_scale->last_sent_scale = current_output->scale;
 	}
 
 	// Copy over our pending state into a content update
@@ -1028,7 +1087,7 @@ static void bz_surface_commit(struct wl_client *client, struct wl_resource *reso
 			return;
 		}
 		if (bzsurf->role == BZ_SURF_ROLE_XDG_TOPLEVEL) {
-			bz_mgmt_place_window(client_data->breezy, bzsurf);
+			bz_window_place_window(&client_data->breezy->window_mgmt, bzsurf);
 		}
 		bz_xdg_surface_initial_configure(bzsurf);
 	}
@@ -1044,7 +1103,7 @@ static void bz_surface_commit(struct wl_client *client, struct wl_resource *reso
 }
 
 static void bz_surface_set_buffer_transform(
-	struct wl_client *client,
+	struct wl_client * /*client*/,
 	struct wl_resource *resource,
 	int32_t transform
 ) {
@@ -1061,7 +1120,7 @@ static void bz_surface_set_buffer_transform(
 }
 
 static void bz_surface_set_buffer_scale(
-	struct wl_client *client,
+	struct wl_client * /*client*/,
 	struct wl_resource *resource,
 	int32_t scale
 ) {
@@ -1077,7 +1136,7 @@ static void bz_surface_set_buffer_scale(
 }
 
 static void bz_surface_damage_buffer(
-	struct wl_client *client,
+	struct wl_client * /*client*/,
 	struct wl_resource *resource,
 	int32_t x,
 	int32_t y,
@@ -1105,7 +1164,7 @@ static void bz_surface_damage_buffer(
 }
 
 static void bz_surface_offset(
-	struct wl_client *client,
+	struct wl_client * /*client*/,
 	struct wl_resource *resource,
 	int32_t x,
 	int32_t y
@@ -1122,11 +1181,24 @@ static void bz_surface_offset(
 
 // ---  Helpers  -----------------------------------------------------------------------------------
 
-void bz_recompute_physical_position(struct bz_surface *surface)
+void bz_recompute_physical_position(struct bz_surface *surface, uint64_t timestamp)
 {
-	// Start with the logical/compositor bounds
+	// Initialize the x/y based on the compositor bounds
 	surface->renderable.render_bounds.x = surface->renderable.compositor_bounds.x;
 	surface->renderable.render_bounds.y = surface->renderable.compositor_bounds.y;
+	surface->renderable.render_bounds.w = surface->renderable.compositor_bounds.w;
+	surface->renderable.render_bounds.h = surface->renderable.compositor_bounds.h;
+
+	// ...but when resizing toplevels, there's some jumpy behavior due to the client not having
+	//   committed a new surface yet. To account for that, we'll override the compositor_bounds in
+	//   these situations.
+	if (
+		surface->role == BZ_SURF_ROLE_XDG_TOPLEVEL &&
+		// Don't override for windows that insist on being a different size than we ask.
+		surface->active_state->size_matches_recommendation
+	) {
+		surface->renderable.render_bounds = surface->section->bounds;
+	}
 
 	// Shift by the window geometry (when set)
 	if (surface->active_state->window_geometry) {
@@ -1137,6 +1209,35 @@ void bz_recompute_physical_position(struct bz_surface *surface)
 	// Shift by the accumulated offset.
 	surface->renderable.render_bounds.x += surface->active_state->offset.x;
 	surface->renderable.render_bounds.y += surface->active_state->offset.y;
+
+	// Transformations
+	surface->renderable.opacity = 1.0f;
+	struct bz_animation *xform; bz_list_foreach(xform, surface->transformations) {
+		struct bz_animation_result result = bz_get_animation_frame(xform, timestamp);
+		switch (result.type) {
+		case BZ_BOUNDS:
+			surface->renderable.render_bounds.x -= result.delta_bounds.x;
+			surface->renderable.render_bounds.y -= result.delta_bounds.y;
+			surface->renderable.render_bounds.w -= result.delta_bounds.w;
+			surface->renderable.render_bounds.h -= result.delta_bounds.h;
+			break;
+		case BZ_SCALE:
+			struct bz_rect base = surface->renderable.render_bounds;
+			surface->renderable.render_bounds.w *= result.scale.multiplier;
+			surface->renderable.render_bounds.h *= result.scale.multiplier;
+			float x_percent = (result.scale.relative_to.x - base.x) * 1.0f / base.w;
+			float y_percent = (result.scale.relative_to.y - base.y) * 1.0f / base.h;
+			surface->renderable.render_bounds.x -= (surface->renderable.render_bounds.w - base.w) * x_percent;
+			surface->renderable.render_bounds.y -= (surface->renderable.render_bounds.h - base.h) * y_percent;
+			break;
+		case BZ_OPACITY:
+			surface->renderable.opacity *= result.opacity;
+			break;
+		case BZ_NOOP:
+			break;
+		}
+	}
+	bz_anim_remove_completed_animations(surface);
 
 	if (surface->role == BZ_SURF_ROLE_WL_SUBSURFACE && surface->subsurface) {
 		// Shift by the parent location
@@ -1158,13 +1259,13 @@ void bz_recompute_physical_position(struct bz_surface *surface)
 	// Update all child surfaces, recursively.
 	struct bz_surface *child; bz_list_foreach(child, surface->active_state->surface_stack) {
 		if (child == surface) continue;
-		bz_recompute_physical_position(child);
+		bz_recompute_physical_position(child, timestamp);
 	}
 
 	// Update all popups, recursively.
 	struct bz_xdg_popup *popup; bz_list_foreach(popup, surface->popups) {
 		if (popup->wlsurface == surface) continue;
-		bz_recompute_physical_position(popup->wlsurface);
+		bz_recompute_physical_position(popup->wlsurface, timestamp);
 	}
 }
 
@@ -1355,6 +1456,19 @@ static struct bz_surface_state *bz_promote_pending_to_content_update(
 
 	// Buffer-related
 	cu_state->buffer = pending_state->buffer;
+	pending_state->buffer = nullptr;
+	{
+		// Out with the old listener...
+		wl_list_remove(&pending_state->buffer_destroy_listener.link);
+		wl_list_init(&pending_state->buffer_destroy_listener.link); // Reinit for safety.
+		// ...in with the new!
+		wl_list_remove(&cu_state->buffer_destroy_listener.link);
+		wl_list_init(&cu_state->buffer_destroy_listener.link); // Reinit for safety.
+		if (cu_state->buffer != nullptr) {
+			wl_resource_add_destroy_listener(cu_state->buffer, &cu_state->buffer_destroy_listener);
+		}
+	}
+
 	bz_list_move_to_end(pending_state->frame_callbacks, cu_state->frame_callbacks);
 
 	// Subsurface-related
@@ -1507,6 +1621,18 @@ static struct bz_list *bz_apply_content_update(struct bz_content_update *cu)
 		surface->renderable.buffer_size = nullptr;
 	}
 	active_state->buffer = cu->state->buffer;
+	cu->state->buffer = nullptr;
+	{
+		// Out with the old listener...
+		wl_list_remove(&cu->state->buffer_destroy_listener.link);
+		wl_list_init(&cu->state->buffer_destroy_listener.link); // Reinit for safety.
+		// ...in with the new!
+		wl_list_remove(&active_state->buffer_destroy_listener.link);
+		wl_list_init(&active_state->buffer_destroy_listener.link); // Reinit for safety.
+		if (active_state->buffer != nullptr) {
+			wl_resource_add_destroy_listener(active_state->buffer, &active_state->buffer_destroy_listener);
+		}
+	}
 	bz_list_move_to_end(cu->state->frame_callbacks, active_state->frame_callbacks);
 
 	// >> Subsurface-related
@@ -1552,8 +1678,6 @@ static struct bz_list *bz_apply_content_update(struct bz_content_update *cu)
 			active_state->window_geometry = calloc(1, sizeof(*active_state->window_geometry));
 		}
 		*active_state->window_geometry = *cu->state->window_geometry;
-		surface->renderable.compositor_bounds.w = active_state->window_geometry->w;
-		surface->renderable.compositor_bounds.h = active_state->window_geometry->h;
 	}
 	if (cu->state->min_size != nullptr) {
 		if (active_state->min_size == nullptr) {
@@ -1587,32 +1711,46 @@ static struct bz_list *bz_apply_content_update(struct bz_content_update *cu)
 		// Update our displayed window size
 		if (active_state->vp_dest != nullptr) {
 			// If destination is set, it alone determines the surface size.
-			surface->renderable.render_bounds.w = active_state->vp_dest->w;
-			surface->renderable.render_bounds.h = active_state->vp_dest->h;
+			surface->renderable.compositor_bounds.w = active_state->vp_dest->w;
+			surface->renderable.compositor_bounds.h = active_state->vp_dest->h;
 		} else if (active_state->vp_source != nullptr) {
 			// If only set_source is set, the surface size is the source size, which must then be an integer.
-			surface->renderable.render_bounds.w = active_state->vp_source->w;
-			surface->renderable.render_bounds.h = active_state->vp_source->h;
+			surface->renderable.compositor_bounds.w = active_state->vp_source->w;
+			surface->renderable.compositor_bounds.h = active_state->vp_source->h;
 		} else {
 			// If neither is set, the surface size is the buffer size after transform and scale.
-			surface->renderable.render_bounds.w = surface->renderable.buffer_size->w / (surface->active_state->scale);
-			surface->renderable.render_bounds.h = surface->renderable.buffer_size->h / (surface->active_state->scale);
+			surface->renderable.compositor_bounds.w = surface->renderable.buffer_size->w / (surface->active_state->scale);
+			surface->renderable.compositor_bounds.h = surface->renderable.buffer_size->h / (surface->active_state->scale);
 			if (surface->active_state->transform & 1) { // "is an odd transform"
-				int32_t swap = surface->renderable.render_bounds.w;
-				surface->renderable.render_bounds.w = surface->renderable.render_bounds.h;
-				surface->renderable.render_bounds.h = swap;
+				int32_t swap = surface->renderable.compositor_bounds.w;
+				surface->renderable.compositor_bounds.w = surface->renderable.compositor_bounds.h;
+				surface->renderable.compositor_bounds.h = swap;
+			}
+		}
+		if (surface->role == BZ_SURF_ROLE_XDG_TOPLEVEL && surface->xdgsurface != nullptr) {
+			struct bz_xdg_surface_configure *last_acked = surface->xdgsurface->last_acked_configure;
+			if (last_acked &&
+				last_acked->toplevel.recommended_size.w == surface->renderable.compositor_bounds.w &&
+				last_acked->toplevel.recommended_size.h == surface->renderable.compositor_bounds.h
+			) {
+				surface->active_state->size_matches_recommendation = true;
 			}
 		}
 
 		// Since the buffer contents are saved on our OpenGL texture, release the buffer.
-		// TODO-dl??: This might need to be deferred for the DMA-BUF protocol..?
+		// TODO: This might need to be deferred for the DMA-BUF protocol..?
 		wl_buffer_send_release(surface->active_state->buffer);
 
 		// Since the surface was just mapped (and therefore displayed), let's focus the surface
 		if (surface->role == BZ_SURF_ROLE_XDG_TOPLEVEL || surface->role == BZ_SURF_ROLE_XDG_POPUP) {
 			struct wl_client *client = wl_resource_get_client(surface->resource);
 			struct bz_client *client_data = wl_client_get_user_data(client);
-			bz_mgmt_open_window(&client_data->breezy->window_mgmt, surface);
+			bz_window_display_window(client_data->breezy, surface);
+		} else {
+			struct bz_surface *toplevel = bz_get_root_surface(surface);
+			if (toplevel && toplevel->appears_focused) {
+				bz_focus_update_focus_for_children(surface, true);
+			}
 		}
 	}
 
@@ -1723,13 +1861,13 @@ const struct wl_subsurface_interface bz_subsurface_implementation = {
 
 const struct wl_subsurface_interface bz_subsurface_implementation;
 
-static void bz_subsurface_destroy(struct wl_client *client, struct wl_resource *resource)
+static void bz_subsurface_destroy(struct wl_client * /*client*/, struct wl_resource *resource)
 {
 	wl_resource_destroy(resource);
 }
 
 static void bz_subsurface_set_position(
-	struct wl_client *client,
+	struct wl_client * /*client*/,
 	struct wl_resource *resource,
 	int32_t x,
 	int32_t y
@@ -1749,7 +1887,7 @@ static void bz_subsurface_set_position(
 }
 
 static void bz_subsurface_place_above(
-	struct wl_client *client,
+	struct wl_client * /*client*/,
 	struct wl_resource *resource,
 	struct wl_resource *sibling
 ) {
@@ -1789,7 +1927,7 @@ static void bz_subsurface_place_above(
 }
 
 static void bz_subsurface_place_below(
-	struct wl_client *client,
+	struct wl_client * /*client*/,
 	struct wl_resource *resource,
 	struct wl_resource *sibling
 ) {
@@ -1836,7 +1974,7 @@ static void bz_subsurface_place_below(
 		bz_error(BZ_LOG_WL_DISPLAY, "Failed to place subsurface below sibling.");
 }
 
-static void bz_subsurface_set_sync(struct wl_client *client, struct wl_resource *resource)
+static void bz_subsurface_set_sync(struct wl_client * /*client*/, struct wl_resource *resource)
 {
 	struct bz_subsurface *subsurface_data = wl_resource_get_user_data(resource);
 
@@ -1848,7 +1986,7 @@ static void bz_subsurface_set_sync(struct wl_client *client, struct wl_resource 
 	subsurface_data->is_sync = true;
 }
 
-static void bz_subsurface_set_desync(struct wl_client *client, struct wl_resource *resource)
+static void bz_subsurface_set_desync(struct wl_client * /*client*/, struct wl_resource *resource)
 {
 	struct bz_subsurface *subsurface_data = wl_resource_get_user_data(resource);
 

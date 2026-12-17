@@ -634,6 +634,31 @@ void test_list_remove_with_valid_data(void)
 	bz_list_free(list, nullptr);
 }
 
+void test_list_remove_with_valid_data_not_head(void)
+{
+	// Initialize our test list with MULTIPLE of the same item.
+	struct bz_list *list = bz_list_create();
+	int one = 1;   bz_list_append(list, &one);
+	int two = 2;   bz_list_append(list, &two);
+	int three = 3; bz_list_append(list, &three);
+	TEST_ASSERT_EQUAL_INT(3, list->length);
+
+	// Remove the middle item.
+	TEST_ASSERT_EQUAL_INT(1, bz_list_remove(list, &two, nullptr));
+	TEST_ASSERT_EQUAL_INT(2, list->length);
+	// Remove the last item.
+	TEST_ASSERT_EQUAL_INT(1, bz_list_remove(list, &three, nullptr));
+	TEST_ASSERT_EQUAL_INT(1, list->length);
+	// Verify the remaining item.
+	TEST_ASSERT_EQUAL_PTR(&one, list->head->data);
+	TEST_ASSERT_EQUAL_PTR(&one, list->tail->data);
+	TEST_ASSERT_NULL(list->head->next);
+	TEST_ASSERT_NULL(list->head->prev);
+
+	// Cleanup
+	bz_list_free(list, nullptr);
+}
+
 void test_list_remove_frees_removed_item(void)
 {
 	// Initialize our test list.
@@ -1703,6 +1728,7 @@ int main(void) {
 	RUN_TEST(test_list_remove_fails_for_uninitialized);
 	RUN_TEST(test_list_remove_with_nonexistent_data);
 	RUN_TEST(test_list_remove_with_valid_data);
+	RUN_TEST(test_list_remove_with_valid_data_not_head);
 	RUN_TEST(test_list_remove_frees_removed_item);
 
 	// Test bz_list_filter()

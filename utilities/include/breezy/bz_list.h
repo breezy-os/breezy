@@ -16,13 +16,17 @@ struct bz_list {
 	uint32_t length;
 };
 
-#define bz_list_foreach(item, list) \
-	for (struct bz_node *node = (list)->head; node != nullptr; node = node->next) \
-		if (((item) = node->data), 0) {} else
+#define NO_SHADOW_BEGIN _Pragma("GCC diagnostic push") \
+						_Pragma("GCC diagnostic ignored \"-Wshadow\"")
+#define NO_SHADOW_END   _Pragma("GCC diagnostic pop")
 
-#define bz_list_foreach_rev(item, list) \
-	for (struct bz_node *node = (list)->tail; node != nullptr; node = node->prev) \
-		if (((item) = node->data), 0) {} else
+#define bz_list_foreach(item, list) NO_SHADOW_BEGIN \
+	for (struct bz_node *node = (list)->head; node != nullptr; node = node->next) NO_SHADOW_END \
+		if (((item) = node->data), 0) /* NOLINT(bugprone-assignment-in-if-condition) */ {} else
+
+#define bz_list_foreach_rev(item, list) NO_SHADOW_BEGIN \
+	for (struct bz_node *node = (list)->tail; node != nullptr; node = node->prev) NO_SHADOW_END \
+		if (((item) = node->data), 0) /* NOLINT(bugprone-assignment-in-if-condition) */ {} else
 
 struct bz_list *bz_list_create();
 int bz_list_append(struct bz_list *list, void *data);
@@ -43,6 +47,7 @@ void *bz_list_get_item_before(struct bz_list *list, void *item);
 void *bz_list_get_item_after(struct bz_list *list, void *item);
 int bz_list_move_to_end(struct bz_list *list_src, struct bz_list *list_dest);
 int bz_list_move_item_to_end(struct bz_list *list, void *data);
+int bz_list_swap_items(struct bz_list *list, void *item1, void *item2);
 struct bz_list *bz_list_clone(struct bz_list *list, void *(*clone_data)(void *));
 
 

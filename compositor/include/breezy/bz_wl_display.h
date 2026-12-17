@@ -13,21 +13,15 @@
 
 // -- wl_compositor --
 
-#define BZ_COMPOSITOR_VERSION 6 // TODO: Latest is 7
-
 void bz_compositor_constructor(struct wl_client *client, void *data, uint32_t version, uint32_t id);
 
 
 // -- wl_subcompositor --
 
-#define BZ_SUBCOMPOSITOR_VERSION 1
-
 void bz_subcompositor_constructor(struct wl_client *client, void *data, uint32_t version, uint32_t id);
 
 
 // -- wl_region --
-
-#define BZ_REGION_VERSION 6
 
 struct bz_region {
 	struct wl_resource *resource;
@@ -49,8 +43,6 @@ bool bz_region_contain_point(struct bz_rect *bounds, struct bz_list *mutations, 
 
 // -- wl_surface --
 
-#define BZ_SURFACE_VERSION 6 // TODO: latest is 7
-
 enum bz_surface_role {
 	BZ_SURF_ROLE_NONE,
 	BZ_SURF_ROLE_XDG_TOPLEVEL,  // xdg_surface      :: get_toplevel()
@@ -62,6 +54,8 @@ enum bz_surface_role {
 
 struct bz_surface_state {
 	struct wl_resource *buffer;
+	struct wl_listener buffer_destroy_listener;
+
 	struct bz_list *frame_callbacks; // List of "struct wl_resource *" (wl_callback objects)
 
 	// Last item is "on top". Includes the current surface and all child subsurfaces.
@@ -73,7 +67,7 @@ struct bz_surface_state {
 	struct bz_list *surface_damage;  // List of "struct bz_rect *"
 	struct bz_list *buffer_damage;   // List of "struct bz_rect *"
 
-	// TODO-dl??: Make use of opaque regions
+	// TODO: Make use of opaque regions
 	bool dirty_opaque_region;
 	struct bz_list *opaque_region;   // List of "struct bz_region_mutation *". Nullable. Surface-level coordinates.
 	bool dirty_input_region;
@@ -87,6 +81,9 @@ struct bz_surface_state {
 	struct bz_rect *window_geometry; // Nullable
 	struct bz_size *min_size;   // Nullable
 	struct bz_size *max_size;   // Nullable
+	// True if committed size matches what we recommended in XDG toplevel sequence. The value is
+	//   only meaningful for "active state" on toplevels. Ignore the value for pending states.
+	bool size_matches_recommendation;
 
 	struct bz_position offset;
 	enum wl_output_transform transform;
@@ -124,7 +121,8 @@ struct bz_surface {
 	struct bz_wp_viewport *viewport; // Nullable
 	struct bz_wp_fractional_scale *fractional_scale; // Nullable
 	bool appears_focused;
-	struct bz_section *section; // Location in the tiled layout
+	struct bz_section *section; // Location in the tiled layout; toplevels only right now.
+	struct bz_list *transformations; // List of "struct bz_animation *"
 
 	struct bz_list *popups; // List of "struct bz_xdg_popup *"
 };
@@ -141,13 +139,11 @@ struct bz_content_update {
 };
 
 void bz_surface_dtor(struct wl_resource *data);
-void bz_recompute_physical_position(struct bz_surface *surface);
+void bz_recompute_physical_position(struct bz_surface *surface, uint64_t timestamp);
 struct bz_surface *bz_get_root_surface(struct bz_surface *surface);
 
 
 // -- wl_subsurface --
-
-#define BZ_SUBSURFACE_VERSION 1
 
 struct bz_subsurface {
 	struct wl_resource *resource;

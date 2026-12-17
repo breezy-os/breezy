@@ -17,6 +17,7 @@ executable('breezy', './src/main.c',
         dependency('wayland-server'),
         dependency('libdisplay-info'),
         math_dep,
+        stb_dep,
         bz_main_dep,
         bz_utils_dep,
     ]

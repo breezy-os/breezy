@@ -18,16 +18,30 @@ static constexpr char CLIENT_VERT_SRC[] =
 "	 v_texCoord = (u_surfaceUVProj * vec3(a_texCoord, 1.0)).xy;\n"
 "}\n";
 
-// TODO-dl??: Define a separate shader for XRGB surfaces since the alpha channel should be
-//   hardcoded to 1 for those. ie: fragColor = vec4(texture(u_texture, v_texCoord).rgb, 1.0);
 static constexpr char CLIENT_FRAG_SRC[] =
 "#version 320 es\n"
+
 "in lowp vec2 v_texCoord;\n"
+
 "uniform sampler2D u_texture;\n"
 "uniform lowp float u_alpha;\n"
+"uniform lowp vec2 u_size;\n"  // Window size
+"uniform lowp float u_radius;\n" // Corner radius in px, 0 for square
+
 "out lowp vec4 fragColor;\n"
+
+"lowp float rounded_box_sdf(lowp vec2 point, lowp vec2 half_size, lowp float radius) {\n"
+"    lowp vec2 p2 = abs(point) - half_size + radius;\n"
+"    return length(max(p2, 0.0)) + min(max(p2.x, p2.y), 0.0) - radius;\n"
+"}\n"
+
 "void main() {\n"
-"	 fragColor = texture(u_texture, v_texCoord) * u_alpha;\n"
+	 // Create the rounded-corner mask
+"    lowp vec2 point = v_texCoord * u_size - 0.5 * u_size;\n" // Position relative to centerpoint
+"    lowp float d = rounded_box_sdf(point, u_size * 0.5, u_radius);\n"
+"    lowp float mask = 1.0 - smoothstep(-0.5, 0.5, d);\n"
+
+"	 fragColor = texture(u_texture, v_texCoord) * mask * u_alpha;\n"
 "}\n";
 
 // #################################################################################################

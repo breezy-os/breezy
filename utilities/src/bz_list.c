@@ -435,9 +435,10 @@ int bz_list_remove(struct bz_list *list, void *data, void (*free_data)(void *))
 }
 
 /**
- * Removes items from the provided list that don't pass the "item_matches" function. Each item, as
- * well as "match_data", are provided to the matching function. If a value is given for "free_data",
- * then it will be called with the data for each removed item.
+ * Removes items from the provided list that don't pass the "item_matches" function, while keeping
+ * the items that do pass. Each item, as well as "match_data", are provided to the matching
+ * function. If a value is given for "free_data", then it will be called with the data for each
+ * removed item.
  *
  * Returns an integer representing the number of removed items, or a negative value if there were
  * errors.
@@ -802,6 +803,51 @@ int bz_list_move_item_to_end(struct bz_list *list, void *data)
 	}
 
 	return -2;
+}
+
+// TODO-dl14: Test this
+int bz_list_swap_items(struct bz_list *list, void *item1, void *item2)
+{
+	// Uninitialized list.
+	if (list == nullptr) {
+		bz_warn(BZ_LOG_LIST, "Swap list items failed: list was not initialized.");
+		return -1;
+	}
+
+	// Not enough items in the list for it to contain two items.
+	if (list->length < 2) {
+		return -2;
+	}
+
+	// No point in swapping something with itself. Counting this as a failure for "misuse".
+	if (item1 == item2) {
+		bz_warn(BZ_LOG_LIST, "Swap list items noop: provided items were equal.");
+		return -3;
+	}
+
+	// Locate our two nodes
+	struct bz_node *node1 = nullptr;
+	struct bz_node *node2 = nullptr;
+	struct bz_node *curr = list->head;
+	while (curr != nullptr) {
+		if (curr->data == item1) { node1 = curr; }
+		if (curr->data == item2) { node2 = curr; }
+		curr = curr->next;
+	}
+	if (node1 == nullptr) {
+		bz_warn(BZ_LOG_LIST, "Unable to find item1 in the provided list.");
+		return -4;
+	}
+	if (node2 == nullptr) {
+		bz_warn(BZ_LOG_LIST, "Unable to find item2 in the provided list.");
+		return -5;
+	}
+
+	// Swap! No need to muck around with the pointers - just change the data references.
+	node1->data = item2;
+	node2->data = item1;
+
+	return 0;
 }
 
 /**
